@@ -1,0 +1,22 @@
+# Bara Go-koden behövs för att bygga imagen
+.git
+.gitignore
+.dockerignore
+Dockerfile
+docker-compose.yml
+Makefile
+*.md
+package.json
+node_modules/
+bin/
+/api
+/apikey
+/tuyasetup
+*.tar.gz
+.idea/
+.vscode/
+
+# Hemligheter monteras/skickas in vid körning, aldrig i imagen
+.env
+.env.*
+certs/

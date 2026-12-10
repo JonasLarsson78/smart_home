@@ -1,0 +1,26 @@
+# Byggda filer
+bin/
+/api
+/apikey
+/tuyasetup
+*.exe
+*.test
+*.out
+
+# Hemligheter och lokal data – checkas aldrig in
+.env
+.env.*
+!.env.example
+certs/
+
+# Node (package.json används för npm-skript)
+node_modules/
+
+# Editor och OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Övrigt
+*.tar.gz

@@ -1,0 +1,143 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+	_ "time/tzdata" // time zones also in the minimal Docker image (TZ=Europe/Stockholm)
+
+	"github.com/jonas/go_api/internal/color"
+	"github.com/jonas/go_api/internal/config"
+	"github.com/jonas/go_api/internal/control"
+	"github.com/jonas/go_api/internal/db"
+	"github.com/jonas/go_api/internal/handlers"
+	"github.com/jonas/go_api/internal/jobs"
+	"github.com/jonas/go_api/internal/plugs"
+	"github.com/jonas/go_api/internal/server"
+	"github.com/jonas/go_api/internal/store"
+)
+
+func main() {
+	logger := log.New(os.Stdout, "", log.Ltime)
+	warn := func(format string, args ...any) { logger.Printf(" %s", color.Yellow(fmt.Sprintf(format, args...))) }
+	fatal := func(format string, args ...any) {
+		logger.Fatalf(" %s", color.Red(fmt.Sprintf(format, args...)))
+	}
+	cfg := config.Load()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Database (tables are created/updated automatically)
+	openCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	database, err := db.Open(openCtx, cfg.DB)
+	cancel()
+	if err != nil {
+		fatal("Databas: %v", err)
+	}
+	defer database.Close()
+	st := store.New(database)
+	logger.Printf(" Databas: %s på %s:%s", color.Bold(cfg.DB.Name), cfg.DB.Host, cfg.DB.Port)
+
+	if active, _, err := st.CountClients(ctx); err == nil && active == 0 {
+		warn("Inga API-nycklar – skyddade routes svarar 401. Skapa en med: go run ./cmd/apikey create -name <namn>")
+	}
+
+	switch {
+	case cfg.PlaceErr != nil:
+		warn("%v – scheman efter solen är avstängda", cfg.PlaceErr)
+	case cfg.Place != nil:
+		logger.Printf(" Position %.4f, %.4f (solens tider loggas varje dag)", cfg.Place.Lat, cfg.Place.Lon)
+	default:
+		warn("LATITUDE/LONGITUDE saknas i .env – scheman efter solen fungerar inte")
+	}
+
+	// Plugs, controller and background jobs
+	registry := &plugs.Registry{}
+	controller := &control.Controller{Events: st, Log: logger}
+	lastPlugErrs := ""
+	runner := &jobs.Runner{
+		Store: st, Registry: registry, Controller: controller, Log: logger, Loc: time.Local, Place: cfg.Place,
+		PollInterval: cfg.PollInterval, Retention: cfg.Retention, ReloadEvery: 30 * time.Second,
+		OnPlugsLoaded: func(errs []error) {
+			var msgs []string
+			for _, e := range errs {
+				msgs = append(msgs, e.Error())
+			}
+			if joined := strings.Join(msgs, "\n"); joined != lastPlugErrs { // log only changes
+				lastPlugErrs = joined
+				for _, m := range msgs {
+					warn("%s – hoppas över", m)
+				}
+			}
+		},
+	}
+	if err := runner.ReloadPlugs(ctx); err != nil {
+		fatal("Kunde inte läsa uttag: %v", err)
+	}
+	for _, p := range registry.List() {
+		logger.Printf(" Uttag %d: %s (%s, v%s)", p.Num, color.Bold(p.Name), p.IP, p.Version)
+	}
+	if len(registry.List()) == 0 {
+		warn("Inga uttag i databasen. Lägg till med: go run ./cmd/tuyasetup")
+	}
+
+	srv := server.New(":"+cfg.Port, logger, st, handlers.Plugs{
+		Registry: registry, Control: controller, Store: st, Reload: runner.ReloadPlugs,
+		Loc: time.Local, PollInterval: cfg.PollInterval, Place: cfg.Place,
+	})
+
+	scheme := "http"
+	if cfg.TLS() {
+		// Load the certificate up front so a bad cert fails before we report "started".
+		cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
+		if err != nil {
+			fatal("Kunde inte läsa TLS-certifikat: %v", err)
+		}
+		srv.TLSConfig.Certificates = []tls.Certificate{cert}
+		scheme = "https"
+	} else {
+		warn("Inget TLS-certifikat hittades – kör utan HTTPS. Skapa ett med: make certs")
+	}
+
+	// Bind the port first so we only report "started" once it's actually listening.
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		fatal("Kunde inte starta servern på port %s: %v", cfg.Port, err)
+	}
+	logger.Printf(" %s %s", color.Green(color.Bold("Go API startat på")),
+		color.Cyan(fmt.Sprintf("%s://localhost:%s", scheme, cfg.Port)))
+
+	runner.Start(ctx)
+
+	go func() {
+		var err error
+		if cfg.TLS() {
+			err = srv.ServeTLS(ln, "", "") // certificate already in srv.TLSConfig
+		} else {
+			err = srv.Serve(ln)
+		}
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			fatal("Servern kraschade: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	logger.Println(" " + color.Yellow("Stänger ner..."))
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		fatal("Kunde inte stänga ner snyggt: %v", err)
+	}
+	logger.Println(" " + color.Yellow("Servern stoppad"))
+}

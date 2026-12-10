@@ -1,0 +1,267 @@
+package store_test
+
+// Runs against a real MySQL. Skipped unless TEST_DB_HOST is set, e.g.:
+//
+//	docker run -d --name mysql-test -e MYSQL_ROOT_PASSWORD=test -p 127.0.0.1:3399:3306 mysql:8.4
+//	TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=3399 TEST_DB_PASSWORD=test go test ./internal/store
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"os"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/jonas/go_api/internal/auth"
+	"github.com/jonas/go_api/internal/db"
+	"github.com/jonas/go_api/internal/store"
+)
+
+func openTestDB(t *testing.T) *store.Store {
+	t.Helper()
+	host := os.Getenv("TEST_DB_HOST")
+	if host == "" {
+		t.Skip("TEST_DB_HOST not set")
+	}
+	b := make([]byte, 4)
+	rand.Read(b)
+	cfg := db.Config{Host: host, Port: os.Getenv("TEST_DB_PORT"), User: "root", Password: os.Getenv("TEST_DB_PASSWORD"),
+		Name: "go_api_test_" + hex.EncodeToString(b), TLS: "false"}
+	ctx := context.Background()
+	d, err := db.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		d.ExecContext(ctx, "DROP DATABASE `"+cfg.Name+"`")
+		d.Close()
+	})
+	// Opening again must be a no-op (migrations already applied).
+	d2, err := db.Open(ctx, cfg)
+	if err != nil {
+		t.Fatalf("second Open: %v", err)
+	}
+	d2.Close()
+	return store.New(d)
+}
+
+func TestStoreIntegration(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+
+	// plugs
+	if err := s.UpsertPlug(ctx, store.Plug{ID: 1, Name: "Kontor", DeviceID: "dev1", LocalKey: "0123456789abcdef", IP: "10.0.0.80", Version: "3.3"}); err != nil { // gitleaks:allow (dummy test key)
+		t.Fatal(err)
+	}
+	// re-run of setup without IP must keep the IP
+	if err := s.UpsertPlug(ctx, store.Plug{Name: "Kontor", DeviceID: "dev1", LocalKey: "fedcba9876543210"}); err != nil { // gitleaks:allow (dummy test key)
+		t.Fatal(err)
+	}
+	if err := s.UpsertPlug(ctx, store.Plug{Name: "Kontor", DeviceID: "dev2", LocalKey: "x"}); !errors.Is(err, store.ErrDuplicate) {
+		t.Fatalf("duplicate name: err = %v", err)
+	}
+	plugs, _ := s.ListPlugs(ctx)
+	if len(plugs) != 1 || plugs[0].IP != "10.0.0.80" || plugs[0].LocalKey != "fedcba9876543210" { // gitleaks:allow (dummy test key)
+		t.Fatalf("plugs = %+v", plugs)
+	}
+	name := "Fönster"
+	if err := s.UpdatePlug(ctx, 1, store.PlugUpdate{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdatePlug(ctx, 1, store.PlugUpdate{Name: &name}); err != nil { // no change is fine
+		t.Fatalf("unchanged update: %v", err)
+	}
+	if err := s.UpdatePlug(ctx, 99, store.PlugUpdate{Name: &name}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing plug: %v", err)
+	}
+
+	// api clients
+	plain, hash, _ := auth.NewAPIKey()
+	_ = plain
+	if err := s.CreateClient(ctx, auth.Client{ID: "abc", Name: "jonas", Hash: hash, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := s.LookupByHash(ctx, hash); !ok || c.Name != "jonas" || c.Revoked {
+		t.Fatalf("lookup = %+v %v", c, ok)
+	}
+	if _, ok := s.LookupByHash(ctx, "nope"); ok {
+		t.Fatal("unknown hash found")
+	}
+	if _, err := s.RevokeClient(ctx, "abc"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.LookupByHash(ctx, hash); !c.Revoked {
+		t.Fatal("not revoked")
+	}
+	if active, total, _ := s.CountClients(ctx); active != 0 || total != 1 {
+		t.Fatalf("count = %d/%d", active, total)
+	}
+
+	// events
+	on, errMsg := true, "offline"
+	s.InsertEvent(ctx, store.Event{PlugID: 1, Action: "on", Source: "api", ClientName: &name, Success: true, IsOn: &on})
+	s.InsertEvent(ctx, store.Event{PlugID: 1, Action: "off", Source: "timer", Success: false, Error: &errMsg})
+	events, err := s.ListEvents(ctx, 1, 10)
+	if err != nil || len(events) != 2 || events[0].Action != "off" || events[0].Error == nil || events[1].IsOn == nil {
+		t.Fatalf("events = %+v, %v", events, err)
+	}
+
+	// status
+	s.InsertStatus(ctx, store.StatusSample{PlugID: 1, Online: true, IsOn: &on})
+	s.InsertStatus(ctx, store.StatusSample{PlugID: 1, Online: false})
+	samples, err := s.ListStatus(ctx, 1, time.Now().Add(-time.Hour))
+	if err != nil || len(samples) != 2 || !samples[0].Online || samples[1].IsOn != nil {
+		t.Fatalf("status = %+v, %v", samples, err)
+	}
+	if n, err := s.PruneStatus(ctx, time.Now().Add(time.Minute)); err != nil || n != 2 {
+		t.Fatalf("prune = %d, %v", n, err)
+	}
+
+	// schedules: claim only once per day
+	sid, err := s.CreateSchedule(ctx, store.Target{PlugID: 1}, store.Schedule{Action: "on", TimeOfDay: ptr("07:00"), Weekdays: 0x1f, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := s.ClaimSchedule(ctx, sid, "2026-12-10"); !ok {
+		t.Fatal("first claim failed")
+	}
+	if ok, _ := s.ClaimSchedule(ctx, sid, "2026-12-10"); ok {
+		t.Fatal("second claim on same day succeeded")
+	}
+	if ok, _ := s.ClaimSchedule(ctx, sid, "2026-12-11"); !ok {
+		t.Fatal("claim next day failed")
+	}
+	s.SetScheduleEnabled(ctx, sid, false)
+	if ok, _ := s.ClaimSchedule(ctx, sid, "2026-12-12"); ok {
+		t.Fatal("disabled schedule claimed")
+	}
+	got, err := s.GetSchedule(ctx, sid)
+	if err != nil || got.TimeOfDay == nil || *got.TimeOfDay != "07:00" || got.SunEvent != nil || got.Weekdays != 0x1f || got.Enabled || *got.LastRunDate != "2026-12-11" ||
+		got.PlugID == nil || *got.PlugID != 1 || got.GroupID != nil {
+		t.Fatalf("schedule = %+v, %v", got, err)
+	}
+
+	// timers
+	past, _ := s.CreateTimer(ctx, store.Target{PlugID: 1}, time.Now().Add(-time.Second), "off")
+	s.CreateTimer(ctx, store.Target{PlugID: 1}, time.Now().Add(time.Hour), "on")
+	due, err := s.DueTimers(ctx, time.Now())
+	if err != nil || len(due) != 1 || due[0].ID != past {
+		t.Fatalf("due = %+v, %v", due, err)
+	}
+	if ok, _ := s.ClaimTimer(ctx, past); !ok {
+		t.Fatal("claim timer failed")
+	}
+	if ok, _ := s.ClaimTimer(ctx, past); ok {
+		t.Fatal("timer claimed twice")
+	}
+	if pending, _ := s.ListTimers(ctx, store.Target{PlugID: 1}, true); len(pending) != 1 {
+		t.Fatalf("pending = %+v", pending)
+	}
+
+	// deleting the plug cascades
+	if err := s.DeleteSchedule(ctx, sid); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteSchedule(ctx, sid); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("delete twice: %v", err)
+	}
+}
+
+func TestGroupsIntegration(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	for i, name := range []string{"Fönster", "Taklampa", "Golvlampa"} {
+		if err := s.UpsertPlug(ctx, store.Plug{Name: name, DeviceID: "dev" + name, LocalKey: "0123456789abcdef", IP: "10.0.0." + string(rune('1'+i))}); err != nil { // gitleaks:allow (dummy test key)
+			t.Fatal(err)
+		}
+	}
+
+	id, err := s.CreateGroup(ctx, "Kontor", []int{1, 2, 2}) // duplicate member is ignored
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateGroup(ctx, "Kontor", nil); !errors.Is(err, store.ErrDuplicate) {
+		t.Fatalf("duplicate group name: %v", err)
+	}
+	if _, err := s.CreateGroup(ctx, "Trasig", []int{99}); err == nil {
+		t.Fatal("unknown plug accepted")
+	}
+	if gs, _ := s.ListGroups(ctx); len(gs) != 1 { // the failed create must be rolled back
+		t.Fatalf("groups after failed create = %+v", gs)
+	}
+	s.CreateGroup(ctx, "Tom", nil)
+
+	g, err := s.GetGroup(ctx, "Kontor")
+	if err != nil || g.ID != id || len(g.PlugIDs) != 2 {
+		t.Fatalf("GetGroup = %+v, %v", g, err)
+	}
+	newName := "Arbetsrum"
+	if err := s.UpdateGroup(ctx, id, &newName, []int{2, 3}); err != nil {
+		t.Fatal(err)
+	}
+	g, _ = s.GetGroup(ctx, strconv.Itoa(id))
+	if g.Name != "Arbetsrum" || len(g.PlugIDs) != 2 || g.PlugIDs[0] != 2 || g.PlugIDs[1] != 3 {
+		t.Fatalf("after update = %+v", g)
+	}
+	if err := s.UpdateGroup(ctx, 999, &newName, nil); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("update missing group: %v", err)
+	}
+	if tom, _ := s.GetGroup(ctx, "Tom"); len(tom.PlugIDs) != 0 || tom.PlugIDs == nil {
+		t.Fatalf("empty group = %+v", tom)
+	}
+
+	// events made through the group
+	s.InsertEvent(ctx, store.Event{PlugID: 2, Action: "off", Source: "api", GroupID: &id, Success: true})
+	s.InsertEvent(ctx, store.Event{PlugID: 3, Action: "off", Source: "api", Success: true})
+	ge, err := s.ListGroupEvents(ctx, id, 10)
+	if err != nil || len(ge) != 1 || ge[0].PlugID != 2 || *ge[0].GroupID != id {
+		t.Fatalf("group events = %+v, %v", ge, err)
+	}
+
+	// schedules and timers for the group
+	gsid, err := s.CreateSchedule(ctx, store.Target{GroupID: id}, store.Schedule{Action: "off", TimeOfDay: ptr("23:00"), Weekdays: 0x7f, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs, _ := s.GetSchedule(ctx, gsid)
+	if gs.GroupID == nil || *gs.GroupID != id || gs.PlugID != nil {
+		t.Fatalf("group schedule = %+v", gs)
+	}
+	s.CreateSchedule(ctx, store.Target{PlugID: 1}, store.Schedule{Action: "on", SunEvent: ptr("sunset"), Offset: -30, Weekdays: 0x7f, Enabled: true})
+	if list, _ := s.ListSchedules(ctx, store.Target{GroupID: id}); len(list) != 1 {
+		t.Fatalf("group schedules = %+v", list)
+	}
+	if all, _ := s.ListSchedules(ctx, store.Target{}); len(all) != 2 {
+		t.Fatalf("all schedules = %+v", all)
+	}
+	s.CreateTimer(ctx, store.Target{GroupID: id}, time.Now().Add(-time.Second), "off")
+	due, _ := s.DueTimers(ctx, time.Now())
+	if len(due) != 1 || due[0].GroupID == nil || *due[0].GroupID != id || due[0].PlugID != nil {
+		t.Fatalf("due group timer = %+v", due)
+	}
+
+	// deleting the group keeps plugs and events, but clears the event's group
+	// and removes the group's schedules and timers
+	if err := s.DeleteGroup(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if ps, _ := s.ListPlugs(ctx); len(ps) != 3 {
+		t.Fatal("plugs deleted with group")
+	}
+	if ev, _ := s.ListEvents(ctx, 2, 10); len(ev) != 1 || ev[0].GroupID != nil {
+		t.Fatalf("event after group delete = %+v", ev)
+	}
+	all, _ := s.ListSchedules(ctx, store.Target{})
+	if len(all) != 1 || all[0].PlugID == nil || all[0].SunEvent == nil || *all[0].SunEvent != "sunset" ||
+		all[0].Offset != -30 || all[0].TimeOfDay != nil {
+		t.Fatalf("schedules after group delete = %+v", all)
+	}
+	if left, _ := s.ListTimers(ctx, store.Target{}, false); len(left) != 0 {
+		t.Fatalf("timers after group delete = %+v", left)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

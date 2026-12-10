@@ -1,0 +1,21 @@
+services:
+  api:
+    build: .
+    image: go_api:latest
+    # Same port inside and outside the container, so the startup log shows the right URL.
+    # Change it with: API_PORT=9000 docker compose up
+    ports:
+      - "${API_PORT:-8081}:${API_PORT:-8081}"
+    env_file:
+      - path: .env      # DB_* (databas) och TUYA_* (setup)
+        required: false
+    environment:
+      PORT: "${API_PORT:-8081}"
+      TLS_CERT_FILE: /certs/cert.pem
+      TLS_KEY_FILE: /certs/key.pem
+      DB_TLS_CA: /certs/mysql-ca.pem  # samma fil som certs/mysql-ca.pem lokalt
+      TZ: Europe/Stockholm  # scheman och tider i svensk tid
+    volumes:
+      - ./certs:/certs:ro
+    restart: unless-stopped
+    tty: true  # så att loggarna får färger

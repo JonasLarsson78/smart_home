@@ -1,0 +1,253 @@
+package jobs
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jonas/go_api/internal/control"
+	"github.com/jonas/go_api/internal/plugs"
+	"github.com/jonas/go_api/internal/store"
+	"github.com/jonas/go_api/internal/sun"
+)
+
+type Runner struct {
+	Store      *store.Store
+	Registry   *plugs.Registry
+	Controller *control.Controller
+	Log        *log.Logger
+	Loc        *time.Location
+	Place      *sun.Location // for sunrise/sunset schedules; nil if not configured
+
+	PollInterval  time.Duration // 0 disables status polling
+	Retention     time.Duration // how long status samples are kept
+	ReloadEvery   time.Duration
+	OnPlugsLoaded func(errs []error) // called after each reload (for logging)
+
+	sunLoggedFor string // date the sun times were last logged for
+}
+
+// ReloadPlugs reads the plugs from the database into the registry.
+func (r *Runner) ReloadPlugs(ctx context.Context) error {
+	list, err := r.Store.ListPlugs(ctx)
+	if err != nil {
+		return err
+	}
+	cfgs := make([]plugs.Config, len(list))
+	for i, p := range list {
+		cfgs[i] = plugs.Config{ID: p.ID, Name: p.Name, DeviceID: p.DeviceID, Key: p.LocalKey, IP: p.IP, Version: p.Version}
+	}
+	errs := r.Registry.Set(cfgs)
+	if r.OnPlugsLoaded != nil {
+		r.OnPlugsLoaded(errs)
+	}
+	return nil
+}
+
+// Start runs all background loops until ctx is cancelled.
+func (r *Runner) Start(ctx context.Context) {
+	go r.every(ctx, 20*time.Second, r.runSchedulesAndTimers)
+	if r.PollInterval > 0 {
+		go r.every(ctx, r.PollInterval, r.poll)
+		go r.every(ctx, time.Hour, r.prune)
+	}
+	if r.ReloadEvery > 0 {
+		go r.every(ctx, r.ReloadEvery, func(ctx context.Context) {
+			if err := r.ReloadPlugs(ctx); err != nil {
+				r.Log.Printf(" kunde inte läsa uttag från databasen: %v", err)
+			}
+		})
+	}
+}
+
+func (r *Runner) every(ctx context.Context, d time.Duration, fn func(context.Context)) {
+	t := time.NewTicker(d)
+	defer t.Stop()
+	fn(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			fn(ctx)
+		}
+	}
+}
+
+func (r *Runner) runSchedulesAndTimers(ctx context.Context) {
+	now := time.Now().In(r.Loc)
+	r.logSunTimes(now)
+
+	schedules, err := r.Store.ListSchedules(ctx, store.Target{})
+	if err != nil {
+		r.Log.Printf(" scheman: %v", err)
+	}
+	for _, s := range schedules {
+		if !s.Enabled {
+			continue
+		}
+		due, date := scheduleDue(s, now, r.Place)
+		if !due {
+			continue
+		}
+		job := r.prepare(ctx, s.PlugID, s.GroupID)
+		// Claim first so the schedule runs once even with several API instances.
+		if ok, err := r.Store.ClaimSchedule(ctx, s.ID, date); err != nil || !ok {
+			continue
+		}
+		r.run(ctx, job, s.Action, control.SourceSchedule, fmt.Sprintf("schema %d", s.ID))
+	}
+
+	timers, err := r.Store.DueTimers(ctx, now)
+	if err != nil {
+		r.Log.Printf(" timers: %v", err)
+	}
+	for _, t := range timers {
+		job := r.prepare(ctx, t.PlugID, t.GroupID)
+		if ok, err := r.Store.ClaimTimer(ctx, t.ID); err != nil || !ok {
+			continue
+		}
+		r.run(ctx, job, t.Action, control.SourceTimer, fmt.Sprintf("timer %d", t.ID))
+	}
+}
+
+// logSunTimes logs today's sunrise and sunset once per day (at the first tick after midnight,
+// and at startup). Schedules don't depend on this – they compute the times for each day.
+func (r *Runner) logSunTimes(now time.Time) {
+	today := now.Format("2006-01-02")
+	if r.Place == nil || r.sunLoggedFor == today {
+		return
+	}
+	r.sunLoggedFor = today
+	if rise, set, ok := sun.Times(now, *r.Place); ok {
+		r.Log.Printf(" Sol %s: soluppgång %s, solnedgång %s", today,
+			rise.Round(time.Minute).Format("15:04"), set.Round(time.Minute).Format("15:04"))
+	} else {
+		r.Log.Printf(" Sol %s: ingen soluppgång/solnedgång i dag", today)
+	}
+}
+
+// job is what a schedule or timer acts on: one plug or a group.
+type job struct {
+	plugID  int
+	plug    *plugs.Plug // nil if the plug couldn't be loaded
+	group   *store.Group
+	members []control.Member
+	err     error // set if the target couldn't be prepared
+}
+
+func (r *Runner) prepare(ctx context.Context, plugID, groupID *int) job {
+	switch {
+	case groupID != nil:
+		g, err := r.Store.GetGroup(ctx, strconv.Itoa(*groupID))
+		if err != nil {
+			return job{err: fmt.Errorf("grupp %d: %w", *groupID, err)}
+		}
+		members, err := control.GroupMembers(ctx, r.Store, r.Registry, g)
+		if err == nil && hasUnloaded(members) {
+			// Maybe added less than ReloadEvery ago – reload once and try again.
+			if r.ReloadPlugs(ctx) == nil {
+				members, err = control.GroupMembers(ctx, r.Store, r.Registry, g)
+			}
+		}
+		return job{group: &g, members: members, err: err}
+	case plugID != nil:
+		return job{plugID: *plugID, plug: r.plug(ctx, *plugID)}
+	}
+	return job{err: fmt.Errorf("varken uttag eller grupp angivet")}
+}
+
+func hasUnloaded(ms []control.Member) bool {
+	for _, m := range ms {
+		if m.Plug == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// plug looks a plug up, reloading from the database once if it isn't known yet
+// (e.g. it was added less than ReloadEvery ago). Returns nil if it can't be used.
+func (r *Runner) plug(ctx context.Context, id int) *plugs.Plug {
+	if p, err := r.Registry.ByID(id); err == nil {
+		return p
+	}
+	if err := r.ReloadPlugs(ctx); err != nil {
+		return nil
+	}
+	p, _ := r.Registry.ByID(id)
+	return p
+}
+
+func (r *Runner) run(ctx context.Context, j job, action string, src control.Source, what string) {
+	a, err := plugs.ParseAction(action)
+	if err == nil {
+		err = j.err
+	}
+	if err != nil {
+		r.Log.Printf(" %s: %v", what, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	if j.group != nil {
+		if len(j.members) == 0 {
+			r.Log.Printf(" %s: gruppen %s har inga uttag", what, j.group.Name)
+			return
+		}
+		results := r.Controller.RunGroup(ctx, j.members, a, control.Origin{Source: src, GroupID: &j.group.ID})
+		var failed []string
+		for _, res := range results {
+			if !res.OK {
+				failed = append(failed, res.Name+": "+res.Error)
+			}
+		}
+		if len(failed) > 0 {
+			r.Log.Printf(" %s: %s %s – %d av %d misslyckades: %s", what, j.group.Name, a, len(failed), len(results), strings.Join(failed, "; "))
+			return
+		}
+		r.Log.Printf(" %s: %s → %s (%d uttag)", what, j.group.Name, a, len(results))
+		return
+	}
+
+	if j.plug == nil {
+		msg := fmt.Sprintf("uttag %d kunde inte läsas in (kontrollera ip, version och local key)", j.plugID)
+		r.Log.Printf(" %s: %s", what, msg)
+		_ = r.Store.InsertEvent(ctx, store.Event{PlugID: j.plugID, Action: action, Source: string(src), Error: &msg})
+		return
+	}
+	if _, err := r.Controller.Run(ctx, j.plug, a, control.Origin{Source: src}); err != nil { // Run records the event
+		r.Log.Printf(" %s: %s %s misslyckades: %v", what, j.plug.Name, a, err)
+		return
+	}
+	r.Log.Printf(" %s: %s → %s", what, j.plug.Name, a)
+}
+
+func (r *Runner) poll(ctx context.Context) {
+	for _, p := range r.Registry.List() {
+		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		st, err := p.Status(pctx)
+		cancel()
+		sample := store.StatusSample{PlugID: p.Num, Online: err == nil}
+		if err == nil {
+			sample.IsOn, sample.PowerW, sample.VoltageV, sample.CurrentMA = &st.On, st.PowerW, st.VoltageV, st.CurrentMA
+		}
+		if err := r.Store.InsertStatus(ctx, sample); err != nil {
+			r.Log.Printf(" statushistorik: %v", err)
+			return
+		}
+	}
+}
+
+func (r *Runner) prune(ctx context.Context) {
+	if r.Retention <= 0 {
+		return
+	}
+	if _, err := r.Store.PruneStatus(ctx, time.Now().Add(-r.Retention)); err != nil {
+		r.Log.Printf(" rensning av statushistorik: %v", err)
+	}
+}

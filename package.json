@@ -1,0 +1,18 @@
+{
+  "name": "go_api",
+  "version": "1.0.0",
+  "description": "Go-API som styr Tuya-smartuttag lokalt, med MySQL, HTTPS och API-nycklar. Körs i Docker.",
+  "license": "ISC",
+  "author": "",
+  "type": "commonjs",
+  "main": "index.js",
+  "scripts": {
+    "test": "go test ./...",
+    "dev": "go run ./cmd/api",
+    "docker:up": "docker compose up --build -d",
+    "docker:restart": "docker compose up -d --force-recreate",
+    "docker:log": "docker compose logs -f api",
+    "newkey": "go run ./cmd/apikey create -name",
+    "setup": "go run ./cmd/tuyasetup"
+  }
+}
