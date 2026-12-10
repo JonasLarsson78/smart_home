@@ -119,14 +119,19 @@ func main() {
 
 	runner.Start(ctx)
 
+	// With HTTPS, plain http:// requests on the same port are redirected to https://.
+	var redirect *http.Server
 	go func() {
 		var err error
 		if cfg.TLS() {
-			err = srv.ServeTLS(ln, "", "") // certificate already in srv.TLSConfig
+			tlsLn, plainLn := server.SplitTLS(ln)
+			redirect = server.NewRedirect(logger)
+			go func() { _ = redirect.Serve(plainLn) }()
+			err = srv.ServeTLS(tlsLn, "", "") // certificate already in srv.TLSConfig
 		} else {
 			err = srv.Serve(ln)
 		}
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 			fatal("Servern kraschade: %v", err)
 		}
 	}()
@@ -136,6 +141,9 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if redirect != nil {
+		_ = redirect.Shutdown(shutdownCtx)
+	}
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		fatal("Kunde inte stänga ner snyggt: %v", err)
 	}
