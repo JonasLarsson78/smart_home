@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"github.com/jonas/go_api/internal/auth"
 	"log"
 	"net"
 	"net/http"
@@ -133,11 +134,22 @@ func main() {
 		warn("Inga uttag i databasen än – lägg till dem i Tuya-/Smart Life-appen, så hämtas de automatiskt")
 	}
 
-	srv := server.New(":"+cfg.Port, logger, st, handlers.Plugs{
+	srv := server.New(":"+cfg.Port, logger, store.Tokens{Store: st}, handlers.Plugs{
 		Registry: registry, Control: controller, Store: st, Reload: runner.ReloadPlugs,
 		Loc: time.Local, PollInterval: cfg.PollInterval, Place: cfg.Place,
 		Sync: runner.SyncNow,
-	})
+	}, handlers.Auth{Store: st, Limiter: auth.NewLoginLimiter(10, 15*time.Minute)},
+		server.Options{CORSOrigins: cfg.CORSOrigins})
+	if users, err := st.ListUsers(ctx); err == nil {
+		if len(users) == 0 {
+			logger.Printf(" Inga användare för frontend-appen än – skapa en med: npm run user -- create -email <e-post>")
+		} else {
+			logger.Printf(" Användare för frontend-appen: %d", len(users))
+		}
+	}
+	if len(cfg.CORSOrigins) > 0 {
+		logger.Printf(" Frontend får anropa API:t från: %s", strings.Join(cfg.CORSOrigins, ", "))
+	}
 
 	scheme := "http"
 	if cfg.TLS() {

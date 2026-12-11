@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "2e0831a0-4fa7-43d1-adf4-3b1ce92dc48a",
     "name": "Smart Home API",
-    "description": "Alla routes i Go-API:t (Tuya-uttag, grupper, scheman, timers och sensorer).\n\n**Kom igång**\n1. Sätt collection-variabeln `apiKey` till din API-nyckel (`sk_...`). Spara den gärna som *Current value* så följer den inte med vid export/delning.\n2. `baseUrl` är `https://localhost:8081/api/v1` – byt `localhost` mot serverns IP om du anropar från en annan dator.\n3. Certifikatet är självsignerat: stäng av *Settings → General → SSL certificate verification* i Postman, eller lägg till `certs/cert.pem` under *Settings → Certificates → CA certificates*.\n\n`{{plugId}}`, `{{groupId}}` och `{{sensorId}}` kan vara nummer eller namn (namn med mellanslag måste URL-kodas, t.ex. `Hall%20-%20Taklampa`).",
+    "description": "Alla routes i Go-API:t (Tuya-uttag, grupper, scheman, timers och sensorer).\n\n**Kom igång**\n1. Antingen: sätt `email` och `password` och kör **Inloggning → Logga in** – token sparas då automatiskt i `apiKey`. Eller: sätt `apiKey` till en API-nyckel (`sk_...`). Lägg hemliga värden som *Current value*, så följer de inte med vid export/delning.\n2. `baseUrl` är `https://localhost:8081/api/v1` – byt `localhost` mot serverns IP om du anropar från en annan dator.\n3. Certifikatet är självsignerat: stäng av *Settings → General → SSL certificate verification* i Postman, eller lägg till `certs/cert.pem` under *Settings → Certificates → CA certificates*.\n\n`{{plugId}}`, `{{groupId}}` och `{{sensorId}}` kan vara nummer eller namn (namn med mellanslag måste URL-kodas, t.ex. `Hall%20-%20Taklampa`).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -29,7 +29,17 @@
     {
       "key": "apiKey",
       "value": "",
-      "description": "Din API-nyckel, sk_... (skapas med: go run ./cmd/apikey create -name <namn>)"
+      "description": "API-nyckel (sk_...) eller inloggningstoken (st_...). Sätts automatiskt av \"Logga in\"."
+    },
+    {
+      "key": "email",
+      "value": "",
+      "description": "Din e-post, för \"Logga in\""
+    },
+    {
+      "key": "password",
+      "value": "",
+      "description": "Ditt lösenord – lägg det som Current value så följer det inte med vid export"
     },
     {
       "key": "plugId",
@@ -58,6 +68,96 @@
     }
   ],
   "item": [
+    {
+      "name": "Inloggning",
+      "item": [
+        {
+          "name": "Logga in",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Sparar token som apiKey, så används den av alla andra anrop.",
+                  "if (pm.response.code === 200) {",
+                  "  pm.collectionVariables.set(\"apiKey\", pm.response.json().token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "E-post + lösenord ger en token (st_...) som gäller i 30 dagar. Ingen nyckel krävs. Token sparas automatiskt i variabeln apiKey. Efter 10 misslyckade försök på 15 min svarar den 429."
+          }
+        },
+        {
+          "name": "Vem är inloggad",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            },
+            "description": "Användaren (eller API-nyckeln) som token tillhör."
+          }
+        },
+        {
+          "name": "Logga ut",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Token i anropet slutar fungera."
+          }
+        }
+      ]
+    },
     {
       "name": "Allmänt",
       "item": [

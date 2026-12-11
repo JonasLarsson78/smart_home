@@ -9,6 +9,7 @@ Körs i Docker, med HTTPS och API-nycklar.
 ```
 cmd/api/              # servern, graceful shutdown
 cmd/apikey/           # verktyg: skapa / lista / spärra API-nycklar
+cmd/user/             # verktyg: användare för frontend-appen (e-post + lösenord)
 cmd/tuyasetup/        # kör synken mot Tuya-kontot direkt, med utskrift
 internal/tuya/        # lokalt Tuya-protokoll (3.3, 3.4, 3.5) + nätverkssökning
 internal/tuyacloud/   # Tuya moln-API (uttag, sensorer, namn och nycklar)
@@ -57,6 +58,42 @@ go run ./cmd/apikey revoke -id <id>       # spärra
 ```
 
 Nya och spärrade nycklar gäller direkt – servern behöver inte startas om.
+
+## Inloggning för frontend-appen
+
+Användare loggar in med e-post och lösenord och får en token (`st_...`) som skickas precis som en
+API-nyckel: `Authorization: Bearer <token>`. Token gäller i 30 dagar och förlängs varje gång den används.
+Lösenord sparas bara som argon2id-hash och token bara som SHA-256-hash. Användare skapas bara med kommandot
+nedan – ingen kan registrera sig själv.
+
+```sh
+npm run user -- create -email du@example.com -name Du   # frågar efter lösenord (minst 10 tecken)
+npm run user -- list
+npm run user -- passwd  -email du@example.com           # byt lösenord, loggar ut överallt
+npm run user -- disable -email du@example.com           # spärra (enable häver), loggar ut överallt
+npm run user -- logout  -email du@example.com           # logga ut alla enheter
+npm run user -- delete  -email du@example.com
+```
+
+```js
+// i frontend-appen
+const res = await fetch(`${API}/api/v1/auth/login`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ email, password }),
+});
+const { token, user } = await res.json(); // spara token, t.ex. i localStorage
+await fetch(`${API}/api/v1/plugs`, { headers: { Authorization: `Bearer ${token}` } });
+```
+
+Appens adresser måste stå i `CORS_ORIGINS` i `.env` (kommaseparerat), t.ex.
+`CORS_ORIGINS=http://localhost:5173,https://min-app.vercel.app`. Efter 10 misslyckade inloggningar på
+15 minuter (per IP-adress och per e-post) svarar login 429 med `Retry-After`. Händelser som görs via appen
+loggas med användaren (`client_id` = `u<id>`).
+
+**När appen ligger på Vercel** körs den i webbläsaren på din telefon/dator och anropar API:t direkt därifrån.
+API:t måste då nås med ett certifikat som webbläsaren litar på – det självsignerade fungerar inte – t.ex. via
+en egen domän med Let's Encrypt, Cloudflare Tunnel eller Tailscale. Se *HTTPS i produktion*.
 
 ## Uttag (Tuya)
 
@@ -108,6 +145,8 @@ Anslutningen ställs in i `.env` (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`
 |---------------|------------------------------------------------------|
 | `plugs`       | uttagen (namn, device id, local key, ip, version)     |
 | `api_clients` | API-nycklar (bara hash)                              |
+| `users`       | användare för frontend-appen (lösenord som argon2id-hash) |
+| `user_sessions` | inloggningar (bara hash av token), gäller 30 dagar  |
 | `plug_events` | händelselogg: varje på/av/växla, av vem och resultat |
 | `plug_status` | statushistorik, sparas var `POLL_INTERVAL` (1m)      |
 | `schedules`   | återkommande scheman                                 |
@@ -129,7 +168,8 @@ docker stop mysql-test
 ## Routes
 
 Alla routes ligger under **`/api/v1`** – sökvägarna nedan är relativa till det, t.ex. `GET /api/v1/plugs`.
-Undantaget är `/healthz`, som ligger direkt på roten. Alla utom `/healthz` kräver `Authorization: Bearer <api-nyckel>`.
+Undantaget är `/healthz`, som ligger direkt på roten. Alla utom `/healthz` och `/auth/login` kräver
+`Authorization: Bearer <api-nyckel eller inloggningstoken>`.
 `{id}` är uttagets nummer eller namn. Gamla sökvägar utan `/api/v1` ger 404 med en hänvisning till den nya.
 
 **Postman:** importera `postman/smart_home.postman_collection.json` (alla routes med exempel). Sätt
@@ -139,6 +179,9 @@ collectionen exporteras – och stäng av *SSL certificate verification* (själv
 | Metod  | Path                          | Beskrivning                                           |
 |--------|-------------------------------|-------------------------------------------------------|
 | GET    | `/healthz`                    | Health check (öppen, **utan** `/api/v1`)              |
+| POST   | `/auth/login`                 | `{"email":"...","password":"..."}` → `{"token","expires_at","user"}` (ingen nyckel krävs) |
+| POST   | `/auth/logout`                | Loggar ut token i anropet                             |
+| GET    | `/auth/me`                    | Vem token tillhör (användare eller API-nyckel)        |
 | GET    | `/hello?name=...`             | Testa att nyckeln fungerar                            |
 | GET    | `/plugs`                      | Lista uttag med läge (på/av, watt) – frågar alla samtidigt |
 | POST   | `/plugs/sync`                 | Hämta nya/flyttade uttag från Tuya-appen nu           |
@@ -200,6 +243,7 @@ Alla scheman visar `next_run`.
 | `TUYA_SYNC_INTERVAL` | `10m`         | hur ofta nya uttag och sensorer hämtas från appen (`0` = av) |
 | `SENSOR_INTERVAL` | `5m`             | hur ofta sensorer läses från Tuya-molnet (`0` = av) |
 | `SENSOR_RETENTION_DAYS` | `365`      | hur länge sensorvärden sparas                 |
+| `CORS_ORIGINS`  | –                  | frontend-appens adresser, t.ex. `http://localhost:5173,https://min-app.vercel.app` |
 
 `.env` läses automatiskt (både lokalt och av docker compose). Den checkas inte in.
 

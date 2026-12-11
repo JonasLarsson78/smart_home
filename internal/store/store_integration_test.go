@@ -393,3 +393,85 @@ func TestSensorsIntegration(t *testing.T) {
 		t.Fatalf("pruned %d, want 3", n)
 	}
 }
+
+func TestUsersIntegration(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, err := s.CreateUser(ctx, " Jonas@Example.com ", "Jonas", "hash1")
+	must(err)
+	if _, err := s.CreateUser(ctx, "jonas@example.com", "", "x"); !errors.Is(err, store.ErrDuplicate) {
+		t.Fatalf("duplicate e-mail: %v", err)
+	}
+	u, err := s.UserByEmail(ctx, "JONAS@example.com")
+	must(err)
+	if u.ID != id || u.Email != "jonas@example.com" || u.PasswordHash != "hash1" || u.LastLoginAt != nil {
+		t.Fatalf("user = %+v", u)
+	}
+
+	// Log in twice (two devices); the token resolves to the user via the auth lookup.
+	_, err = s.CreateSession(ctx, id, "hashA", "Safari", time.Hour)
+	must(err)
+	_, err = s.CreateSession(ctx, id, "hashB", "Chrome", time.Hour)
+	must(err)
+	if c, ok := s.LookupToken(ctx, "hashA"); !ok || c.ID != "u"+strconv.Itoa(id) || c.Name != "Jonas" {
+		t.Fatalf("lookup = %+v %v", c, ok)
+	}
+	if u, _ = s.UserByID(ctx, id); u.LastLoginAt == nil {
+		t.Fatal("last login not set")
+	}
+	if _, ok := s.LookupToken(ctx, "okänd"); ok {
+		t.Fatal("unknown token accepted")
+	}
+
+	// Logout of one device.
+	must(s.DeleteSession(ctx, "hashA"))
+	if _, ok := s.LookupToken(ctx, "hashA"); ok {
+		t.Fatal("logged-out token works")
+	}
+	if _, ok := s.LookupToken(ctx, "hashB"); !ok {
+		t.Fatal("other device logged out")
+	}
+
+	// Disabling logs out everywhere and blocks lookups.
+	must(s.SetUserDisabled(ctx, id, true))
+	if _, ok := s.LookupToken(ctx, "hashB"); ok {
+		t.Fatal("disabled user's token works")
+	}
+	must(s.SetUserDisabled(ctx, id, false))
+
+	// Expired sessions don't work and are pruned.
+	_, err = s.CreateSession(ctx, id, "hashOld", "", -time.Minute)
+	must(err)
+	if _, ok := s.LookupToken(ctx, "hashOld"); ok {
+		t.Fatal("expired token works")
+	}
+	if n, err := s.PruneSessions(ctx); err != nil || n != 1 {
+		t.Fatalf("pruned %d %v", n, err)
+	}
+
+	// New password logs out everywhere.
+	_, err = s.CreateSession(ctx, id, "hashC", "", time.Hour)
+	must(err)
+	must(s.SetUserPassword(ctx, id, "hash2"))
+	if _, ok := s.LookupToken(ctx, "hashC"); ok {
+		t.Fatal("token survived password change")
+	}
+	if err := s.SetUserPassword(ctx, 999, "x"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing user: %v", err)
+	}
+	list, err := s.ListUsers(ctx)
+	must(err)
+	if len(list) != 1 {
+		t.Fatalf("list = %+v", list)
+	}
+	must(s.DeleteUser(ctx, id))
+	if _, err := s.UserByID(ctx, id); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("deleted user found: %v", err)
+	}
+}

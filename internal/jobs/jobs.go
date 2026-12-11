@@ -137,6 +137,11 @@ func (r *Runner) syncLoop(ctx context.Context) {
 // Start runs all background loops until ctx is cancelled.
 func (r *Runner) Start(ctx context.Context) {
 	go r.every(ctx, 20*time.Second, r.runSchedulesAndTimers)
+	go r.every(ctx, time.Hour, func(ctx context.Context) {
+		if _, err := r.Store.PruneSessions(ctx); err != nil {
+			r.Log.Printf(" rensning av gamla inloggningar: %v", err)
+		}
+	})
 	if r.PollInterval > 0 {
 		go r.every(ctx, r.PollInterval, r.poll)
 		go r.every(ctx, time.Hour, r.prune)

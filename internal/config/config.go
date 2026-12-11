@@ -34,6 +34,7 @@ type Config struct {
 	Tuya            Tuya
 	SyncInterval    time.Duration  // how often plugs are synced from the Tuya account; 0 = off
 	SensorInterval  time.Duration  // how often sensors are read from the Tuya cloud; 0 = off
+	CORSOrigins     []string       // CORS_ORIGINS: frontend addresses allowed to call the API from a browser
 	SensorRetention time.Duration  // how long sensor readings are kept
 	LANSubnets      []netip.Prefix // LAN_SUBNET: where to look for plugs (needed in Docker before the first plug)
 	LANErr          error
@@ -79,6 +80,11 @@ func Load() Config {
 	c.SensorInterval = getDuration("SENSOR_INTERVAL", 5*time.Minute)
 	c.SensorRetention = time.Duration(getInt("SENSOR_RETENTION_DAYS", 365)) * 24 * time.Hour
 	c.LANSubnets, c.LANErr = loadSubnets(os.Getenv("LAN_SUBNET"))
+	for _, o := range strings.Split(os.Getenv("CORS_ORIGINS"), ",") {
+		if o = strings.TrimRight(strings.TrimSpace(o), "/"); o != "" {
+			c.CORSOrigins = append(c.CORSOrigins, o)
+		}
+	}
 	return c
 }
 

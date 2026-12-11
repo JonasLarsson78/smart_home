@@ -19,7 +19,7 @@ func (noKeys) LookupByHash(context.Context, string) (auth.Client, bool) {
 }
 
 func TestRoutesUnderPrefix(t *testing.T) {
-	h := Routes(noKeys{}, handlers.Plugs{})
+	h := Routes(noKeys{}, handlers.Plugs{}, handlers.Auth{})
 	call := func(path string, key bool) (int, string) {
 		req := httptest.NewRequest("GET", path, nil)
 		if key {

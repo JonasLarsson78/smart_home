@@ -2,6 +2,7 @@
 bin/
 /api
 /apikey
+/user
 /tuyasetup
 *.exe
 *.test

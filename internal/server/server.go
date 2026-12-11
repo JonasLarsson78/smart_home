@@ -15,11 +15,16 @@ import (
 // Prefix is where all API routes live, e.g. GET /api/v1/plugs.
 const Prefix = "/api/v1"
 
+// Options are the parts of the server that aren't routes.
+type Options struct {
+	CORSOrigins []string // frontend addresses allowed to call the API from a browser
+}
+
 // New returns an *http.Server with all routes registered.
-func New(addr string, logger *log.Logger, keys auth.KeyStore, p handlers.Plugs) *http.Server {
+func New(addr string, logger *log.Logger, keys auth.KeyStore, p handlers.Plugs, a handlers.Auth, o Options) *http.Server {
 	return &http.Server{
 		Addr:              addr,
-		Handler:           logRequests(logger, Routes(keys, p)),
+		Handler:           logRequests(logger, cors(o.CORSOrigins, Routes(keys, p, a))),
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 		ErrorLog:          logger, // same format for net/http errors (e.g. TLS handshake)
 		ReadHeaderTimeout: 5 * time.Second,
@@ -30,8 +35,9 @@ func New(addr string, logger *log.Logger, keys auth.KeyStore, p handlers.Plugs) 
 }
 
 // Routes registers every route. All API routes are under Prefix and require
-// "Authorization: Bearer <api key>"; only /healthz (for Docker/monitoring) is outside.
-func Routes(keys auth.KeyStore, p handlers.Plugs) http.Handler {
+// "Authorization: Bearer <api key or login token>", except /healthz (for Docker/monitoring,
+// outside Prefix) and POST /auth/login.
+func Routes(keys auth.KeyStore, p handlers.Plugs, a handlers.Auth) http.Handler {
 	requireKey := auth.APIKeyAuth(keys)
 	mux := http.NewServeMux()
 	route := func(pattern string, h http.HandlerFunc) {
@@ -41,6 +47,12 @@ func Routes(keys auth.KeyStore, p handlers.Plugs) http.Handler {
 
 	mux.HandleFunc("GET /healthz", handlers.Health)
 	mux.HandleFunc("/", notFound)
+
+	// Login for the frontend app. Login itself needs no key; the token it returns is used
+	// like an API key for every other route.
+	mux.HandleFunc("POST "+Prefix+"/auth/login", a.Login)
+	route("POST /auth/logout", a.Logout)
+	route("GET /auth/me", a.Me)
 	route("GET /hello", handlers.Hello)
 
 	route("GET /plugs", p.List)
