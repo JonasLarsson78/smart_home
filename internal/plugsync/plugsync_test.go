@@ -15,9 +15,36 @@ type fakeCloud []tuyacloud.Device
 
 func (c fakeCloud) Devices(context.Context, string) ([]tuyacloud.Device, error) { return c, nil }
 
-type fakeStore struct{ plugs []store.Plug }
+type fakeStore struct {
+	plugs   []store.Plug
+	sensors []store.Sensor
+}
 
 func (s *fakeStore) ListPlugs(context.Context) ([]store.Plug, error) { return s.plugs, nil }
+
+func (s *fakeStore) ListSensors(context.Context) ([]store.Sensor, error) {
+	return append([]store.Sensor(nil), s.sensors...), nil
+}
+
+func (s *fakeStore) UpsertSensor(_ context.Context, x store.Sensor) error {
+	app := cmpOr(x.AppName, x.Name)
+	for i, e := range s.sensors {
+		if e.DeviceID == x.DeviceID {
+			if e.AppName == "" || e.Name == e.AppName {
+				e.Name = x.Name
+			}
+			e.AppName, e.Category, e.Product = app, x.Category, x.Product
+			if x.Scales != "" {
+				e.Scales = x.Scales
+			}
+			s.sensors[i] = e
+			return nil
+		}
+	}
+	x.ID, x.AppName = len(s.sensors)+1, app
+	s.sensors = append(s.sensors, x)
+	return nil
+}
 
 func (s *fakeStore) UpsertPlug(_ context.Context, p store.Plug) error {
 	for i, e := range s.plugs {
@@ -231,4 +258,50 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+type scalingCloud struct {
+	fakeCloud
+	calls int
+}
+
+func (c *scalingCloud) Scales(context.Context, string) (map[string]int, error) {
+	c.calls++
+	return map[string]int{"va_temperature": 1}, nil
+}
+
+func TestSyncAddsAndRenamesSensors(t *testing.T) {
+	cloud := &scalingCloud{fakeCloud: fakeCloud{
+		{ID: "t1", Name: "Vardagsrum - Termometer", Category: "wsdcg", ProductName: "T & H Sensor"},
+		{ID: "x", Name: "Dörrklocka", Category: "wxml"},
+	}}
+	st := &fakeStore{}
+	s := newSyncer(fakeCloud{}, st, nil)
+	s.Cloud = cloud
+
+	rep, err := s.Sync(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Sensors != 1 || len(rep.SensorsAdded) != 1 || fmt.Sprint(rep.Skipped) != "[Dörrklocka]" {
+		t.Fatalf("report = %+v", rep)
+	}
+	if x := st.sensors[0]; x.Name != "Vardagsrum - Termometer" || x.Scales != `{"va_temperature":1}` || x.Category != "wsdcg" {
+		t.Fatalf("sensor = %+v", x)
+	}
+
+	// Nothing changed: no writes, no extra cloud calls.
+	if rep, _ = s.Sync(context.Background()); len(rep.SensorsAdded)+len(rep.SensorsRenamed) != 0 || cloud.calls != 1 {
+		t.Fatalf("second sync = %+v, scale calls = %d", rep, cloud.calls)
+	}
+
+	// Renamed in the app.
+	cloud.fakeCloud[0].Name = "Vardagsrum"
+	rep, _ = s.Sync(context.Background())
+	if fmt.Sprint(rep.SensorsRenamed) != "[{1 Vardagsrum - Termometer Vardagsrum}]" || st.sensors[0].Name != "Vardagsrum" {
+		t.Fatalf("rename: %+v, %+v", rep.SensorsRenamed, st.sensors[0])
+	}
+	if st.sensors[0].Scales != `{"va_temperature":1}` {
+		t.Errorf("scales lost: %+v", st.sensors[0])
+	}
 }

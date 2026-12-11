@@ -31,10 +31,12 @@ type Config struct {
 	Place        *sun.Location // LATITUDE/LONGITUDE, for sunrise/sunset schedules
 	PlaceErr     error         // set if LATITUDE/LONGITUDE are present but invalid
 
-	Tuya         Tuya
-	SyncInterval time.Duration  // how often plugs are synced from the Tuya account; 0 = off
-	LANSubnets   []netip.Prefix // LAN_SUBNET: where to look for plugs (needed in Docker before the first plug)
-	LANErr       error
+	Tuya            Tuya
+	SyncInterval    time.Duration  // how often plugs are synced from the Tuya account; 0 = off
+	SensorInterval  time.Duration  // how often sensors are read from the Tuya cloud; 0 = off
+	SensorRetention time.Duration  // how long sensor readings are kept
+	LANSubnets      []netip.Prefix // LAN_SUBNET: where to look for plugs (needed in Docker before the first plug)
+	LANErr          error
 }
 
 // Tuya holds the Tuya IoT project credentials (used to fetch plugs and their keys).
@@ -74,6 +76,8 @@ func Load() Config {
 		DeviceHint:   os.Getenv("TUYA_DEVICE_ID"),
 	}
 	c.SyncInterval = getDuration("TUYA_SYNC_INTERVAL", 10*time.Minute)
+	c.SensorInterval = getDuration("SENSOR_INTERVAL", 5*time.Minute)
+	c.SensorRetention = time.Duration(getInt("SENSOR_RETENTION_DAYS", 365)) * 24 * time.Hour
 	c.LANSubnets, c.LANErr = loadSubnets(os.Getenv("LAN_SUBNET"))
 	return c
 }

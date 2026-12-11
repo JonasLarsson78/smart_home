@@ -11,13 +11,14 @@ cmd/api/              # servern, graceful shutdown
 cmd/apikey/           # verktyg: skapa / lista / spärra API-nycklar
 cmd/tuyasetup/        # kör synken mot Tuya-kontot direkt, med utskrift
 internal/tuya/        # lokalt Tuya-protokoll (3.3, 3.4, 3.5) + nätverkssökning
-internal/tuyacloud/   # Tuya moln-API (uttag, namn och nycklar)
-internal/plugsync/    # håller uttagen i databasen i takt med Tuya-appen
+internal/tuyacloud/   # Tuya moln-API (uttag, sensorer, namn och nycklar)
+internal/plugsync/    # håller uttag och sensorer i databasen i takt med Tuya-appen
+internal/sensors/     # tolkar sensorvärden (temperatur, luftfuktighet, batteri)
 internal/plugs/       # uttag: på/av/växla/status/energi
 internal/db/          # MySQL-anslutning + migreringar (internal/db/migrations/*.sql)
 internal/store/       # alla SQL-frågor
 internal/control/     # kör åtgärder på uttag och loggar dem som händelser
-internal/jobs/        # bakgrund: scheman, timers, statusinsamling
+internal/jobs/        # bakgrund: scheman, timers, statusinsamling, sensoravläsning
 internal/auth/        # API-nyckel-middleware (bara hashar av nycklarna sparas)
 internal/config/      # konfiguration via env-variabler
 internal/server/      # routes + request-loggning
@@ -84,6 +85,20 @@ curl -k -H "Authorization: Bearer sk_..." https://localhost:8081/plugs
 curl -k -H "Authorization: Bearer sk_..." -X POST https://localhost:8081/plugs/1/toggle
 ```
 
+## Sensorer (termometrar)
+
+Termometrar i Tuya-/Smart Life-appen (kategori `wsdcg`) läggs till av samma synk som uttagen, och
+namnbyten i appen följer med. Batterisensorer sover och svarar inte i det lokala nätverket, så deras
+värden läses från **Tuya-molnet** var `SENSOR_INTERVAL` (5m) – ett anrop för alla sensorer – och sparas
+i `sensor_readings`. Det kräver internet och att Tuya-projektet är aktivt.
+
+```sh
+curl -k -H "Authorization: Bearer sk_..." https://localhost:8081/sensors
+# [{"id":1,"name":"Vardagsrum - Termometer","online":true,"temperature_c":23.4,"humidity_pct":27,"battery":"high","time":"..."}]
+```
+
+`time` är när API:t senast läste värdet från molnet.
+
 ## Databas (MySQL)
 
 Anslutningen ställs in i `.env` (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_TLS`,
@@ -98,8 +113,11 @@ Anslutningen ställs in i `.env` (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`
 | `schedules`   | återkommande scheman                                 |
 | `timers`      | engångstimers                                        |
 | `plug_groups`, `plug_group_members` | grupper av uttag (t.ex. ett rum) |
+| `sensors`     | sensorer från appen (t.ex. termometrar)              |
+| `sensor_readings` | temperatur, luftfuktighet, batteri var `SENSOR_INTERVAL` (5m) |
 
-Statushistorik äldre än `STATUS_RETENTION_DAYS` (90) rensas automatiskt.
+Statushistorik äldre än `STATUS_RETENTION_DAYS` (90) och sensorvärden äldre än
+`SENSOR_RETENTION_DAYS` (365) rensas automatiskt.
 
 Integrationstester mot en riktig MySQL:
 ```sh
@@ -130,6 +148,11 @@ Alla utom `/healthz` kräver `Authorization: Bearer <api-nyckel>`. `{id}` är ut
 | GET    | `/plugs/{id}/timers`          | Väntande timers                                       |
 | POST   | `/plugs/{id}/timers`          | `{"action":"off","in_minutes":120}` eller `{"action":"off","at":"2026-12-11T07:00"}` |
 | DELETE | `/timers/{tid}`               | Ta bort timer                                         |
+| GET    | `/sensors`                    | Sensorer med senaste värden (temperatur, luftfuktighet, batteri) |
+| GET    | `/sensors/{sid}`              | En sensor (nummer eller namn)                         |
+| PATCH  | `/sensors/{sid}`              | `{"name":"..."}` – behålls även om namnet ändras i appen |
+| GET    | `/sensors/{sid}/history`      | Värden över tid, `?hours=24` (max 2160)               |
+| GET    | `/sensors/{sid}/stats`        | Lägsta/högsta/medel per dag, `?days=7` (max 365)      |
 | GET    | `/groups`                     | Lista grupper med läge – gruppen är på om något uttag är på |
 | POST   | `/groups`                     | `{"name":"Kontor","plugs":[1,"Taklampa"]}`            |
 | GET    | `/groups/{gid}`               | Gruppen med läget för varje uttag                     |
@@ -167,7 +190,9 @@ Alla scheman visar `next_run`.
 | `LATITUDE`, `LONGITUDE` | –          | din position (ort räcker), för solscheman     |
 | `TUYA_ACCESS_ID/_SECRET/_REGION` | – | Tuya-projektet, för att hitta uttag och nycklar |
 | `LAN_SUBNET`    | –                  | hemnätet där uttagen letas, t.ex. `192.168.1.0/24` |
-| `TUYA_SYNC_INTERVAL` | `10m`         | hur ofta nya uttag hämtas från appen (`0` = av) |
+| `TUYA_SYNC_INTERVAL` | `10m`         | hur ofta nya uttag och sensorer hämtas från appen (`0` = av) |
+| `SENSOR_INTERVAL` | `5m`             | hur ofta sensorer läses från Tuya-molnet (`0` = av) |
+| `SENSOR_RETENTION_DAYS` | `365`      | hur länge sensorvärden sparas                 |
 
 `.env` läses automatiskt (både lokalt och av docker compose). Den checkas inte in.
 

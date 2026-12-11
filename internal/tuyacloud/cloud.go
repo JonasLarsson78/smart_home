@@ -55,6 +55,38 @@ type Device struct {
 	ProductName string `json:"product_name"`
 	Online      bool   `json:"online"`
 	UID         string `json:"uid"`
+	Status      []DP   `json:"status"` // the latest values the device reported to the cloud
+}
+
+// DP is one data point, e.g. {"code":"va_temperature","value":234}.
+type DP struct {
+	Code  string `json:"code"`
+	Value any    `json:"value"`
+}
+
+// Scales returns the decimal scale of each integer status code of a device
+// (e.g. va_temperature: 1 means 234 → 23.4).
+func (c *Client) Scales(ctx context.Context, deviceID string) (map[string]int, error) {
+	var spec struct {
+		Status []struct {
+			Code   string `json:"code"`
+			Type   string `json:"type"`
+			Values string `json:"values"`
+		} `json:"status"`
+	}
+	if err := c.get(ctx, "/v1.0/devices/"+url.PathEscape(deviceID)+"/specifications", nil, &spec); err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	for _, st := range spec.Status {
+		var v struct {
+			Scale int `json:"scale"`
+		}
+		if st.Type == "Integer" && json.Unmarshal([]byte(st.Values), &v) == nil {
+			out[st.Code] = v.Scale
+		}
+	}
+	return out, nil
 }
 
 // Devices lists all devices linked to the project. If that endpoint isn't available,

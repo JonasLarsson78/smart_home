@@ -34,6 +34,10 @@ type Runner struct {
 	Syncer    *plugsync.Syncer
 	SyncEvery time.Duration
 
+	// Sensors are read from the Tuya cloud every SensorEvery (nil = off).
+	Sensors     *SensorPoller
+	SensorEvery time.Duration
+
 	sunLoggedFor string // date the sun times were last logged for
 	lastSyncLog  string // what the last sync warned about, so it's logged only when it changes
 	syncMu       sync.Mutex
@@ -77,6 +81,15 @@ func (r *Runner) SyncNow(ctx context.Context) (plugsync.Report, error) {
 	}
 	for _, rn := range rep.Renamed {
 		r.Log.Printf(" Uttag %d bytte namn i Tuya-appen: %s → %s", rn.ID, rn.From, rn.To)
+	}
+	for _, x := range rep.SensorsAdded {
+		r.Log.Printf(" Ny sensor från Tuya-appen: %s (%s)", x.Name, cmpOr(x.Product, x.Category))
+	}
+	for _, rn := range rep.SensorsRenamed {
+		r.Log.Printf(" Sensor %d bytte namn i Tuya-appen: %s → %s", rn.ID, rn.From, rn.To)
+	}
+	if len(rep.SensorsAdded) > 0 && r.Sensors != nil && r.SensorEvery > 0 {
+		go r.Sensors.Poll(ctx) // first reading right away instead of at the next interval
 	}
 	for _, p := range rep.Updated {
 		r.Log.Printf(" Uttag %d (%s) uppdaterat: %s, v%s", p.ID, p.Name, p.IP, p.Version)
@@ -130,6 +143,10 @@ func (r *Runner) Start(ctx context.Context) {
 	}
 	if r.Syncer != nil && r.SyncEvery > 0 {
 		go r.syncLoop(ctx)
+	}
+	if r.Sensors != nil && r.SensorEvery > 0 {
+		go r.every(ctx, r.SensorEvery, r.Sensors.Poll)
+		go r.every(ctx, time.Hour, r.Sensors.Prune)
 	}
 	if r.ReloadEvery > 0 {
 		go r.every(ctx, r.ReloadEvery, func(ctx context.Context) {
@@ -327,4 +344,11 @@ func (r *Runner) prune(ctx context.Context) {
 	if _, err := r.Store.PruneStatus(ctx, time.Now().Add(-r.Retention)); err != nil {
 		r.Log.Printf(" rensning av statushistorik: %v", err)
 	}
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

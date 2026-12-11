@@ -1,6 +1,6 @@
-// Package plugsync keeps the plugs table in step with the Tuya account: plugs added in the
-// Smart Life / Tuya app are added, and plugs that changed IP address or local key (after
-// re-pairing) are found again. Used by the API in the background and by cmd/tuyasetup.
+// Package plugsync keeps the plugs and sensors tables in step with the Tuya account: plugs
+// and sensors added in the Smart Life / Tuya app are added, and plugs that changed IP address
+// or local key (after re-pairing) are found again. Used by the API in the background and by cmd/tuyasetup.
 package plugsync
 
 import (
@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jonas/go_api/internal/sensors"
 	"github.com/jonas/go_api/internal/store"
 	"github.com/jonas/go_api/internal/tuya"
 	"github.com/jonas/go_api/internal/tuyacloud"
@@ -28,6 +29,13 @@ type Cloud interface {
 type Store interface {
 	ListPlugs(ctx context.Context) ([]store.Plug, error)
 	UpsertPlug(ctx context.Context, p store.Plug) error
+	ListSensors(ctx context.Context) ([]store.Sensor, error)
+	UpsertSensor(ctx context.Context, x store.Sensor) error
+}
+
+// scaler is implemented by the real cloud client: the decimals of a device's values.
+type scaler interface {
+	Scales(ctx context.Context, deviceID string) (map[string]int, error)
 }
 
 type Syncer struct {
@@ -59,7 +67,11 @@ type Report struct {
 	Updated  []store.Plug `json:"updated,omitempty"`   // new IP address, version or key
 	Renamed  []Rename     `json:"renamed,omitempty"`   // plugs that took a new name from the app
 	NotFound []string     `json:"not_found,omitempty"` // names of plugs not found on the network
-	Skipped  []string     `json:"skipped,omitempty"`   // devices that aren't plugs
+	Skipped  []string     `json:"skipped,omitempty"`   // devices that are neither plugs nor sensors
+
+	Sensors        int            `json:"sensors"`                   // sensors in the Tuya account
+	SensorsAdded   []store.Sensor `json:"sensors_added,omitempty"`   // new in the database
+	SensorsRenamed []Rename       `json:"sensors_renamed,omitempty"` // took a new name from the app   // devices that aren't plugs
 }
 
 // Rename is a plug that was renamed in the Tuya app.
@@ -82,14 +94,18 @@ func (s *Syncer) Sync(ctx context.Context) (Report, error) {
 	if err != nil {
 		return rep, fmt.Errorf("Tuya-molnet: %w", err)
 	}
-	var cloud []tuyacloud.Device
+	var cloud, sensorDevs []tuyacloud.Device
 	for _, d := range devices {
-		if PlugCategories[d.Category] {
+		switch {
+		case PlugCategories[d.Category]:
 			cloud = append(cloud, d)
-		} else {
+		case sensors.Categories[d.Category]:
+			sensorDevs = append(sensorDevs, d)
+		default:
 			rep.Skipped = append(rep.Skipped, d.Name)
 		}
 	}
+	rep.Sensors = len(sensorDevs)
 	rep.Plugs = len(cloud)
 	s.progress("  %d uttag i kontot", len(cloud))
 
@@ -164,7 +180,54 @@ func (s *Syncer) Sync(ctx context.Context) (Report, error) {
 			rep.Updated = append(rep.Updated, np)
 		}
 	}
-	return rep, nil
+	return rep, s.syncSensors(ctx, sensorDevs, &rep)
+}
+
+// syncSensors adds new sensors and follows renames in the app, like for plugs. Sensors are
+// read through the cloud, so there's nothing to find on the network.
+func (s *Syncer) syncSensors(ctx context.Context, devs []tuyacloud.Device, rep *Report) error {
+	existing, err := s.Store.ListSensors(ctx)
+	if err != nil {
+		return err
+	}
+	known := map[string]store.Sensor{}
+	for _, x := range existing {
+		known[x.DeviceID] = x
+	}
+	for _, d := range devs {
+		x, isKnown := known[d.ID]
+		rename := isKnown && (x.AppName == "" || x.Name == x.AppName) && x.Name != d.Name
+		if isKnown && x.AppName == d.Name && x.Category == d.Category && x.Product == d.ProductName {
+			continue
+		}
+		ns := store.Sensor{Name: d.Name, DeviceID: d.ID, Category: d.Category, Product: d.ProductName}
+		if sc, ok := s.Cloud.(scaler); ok && !isKnown {
+			if m, err := sc.Scales(ctx, d.ID); err == nil {
+				ns.Scales = sensors.EncodeScales(m)
+			}
+		}
+		if !s.DryRun {
+			err := s.Store.UpsertSensor(ctx, ns)
+			if errors.Is(err, store.ErrDuplicate) {
+				if isKnown {
+					err, rename = nil, false
+				} else {
+					ns.Name, ns.AppName = d.Name+" ("+d.ID[len(d.ID)-4:]+")", d.Name
+					err = s.Store.UpsertSensor(ctx, ns)
+				}
+			}
+			if err != nil {
+				return fmt.Errorf("kunde inte spara sensorn %s: %w", d.Name, err)
+			}
+		}
+		switch {
+		case !isKnown:
+			rep.SensorsAdded = append(rep.SensorsAdded, ns)
+		case rename:
+			rep.SensorsRenamed = append(rep.SensorsRenamed, Rename{ID: x.ID, From: x.Name, To: d.Name})
+		}
+	}
+	return nil
 }
 
 // answers checks a known plug at its stored address.

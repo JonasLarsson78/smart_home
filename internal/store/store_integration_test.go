@@ -328,3 +328,68 @@ func TestUpsertPlugFollowsAppName(t *testing.T) {
 		t.Fatalf("legacy: %v", got)
 	}
 }
+
+func TestSensorsIntegration(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.UpsertSensor(ctx, store.Sensor{Name: "Termometer", DeviceID: "t1", Category: "wsdcg", Scales: `{"va_temperature":1}`}))
+	must(s.UpsertSensor(ctx, store.Sensor{Name: "Termometer 2", DeviceID: "t2", Category: "wsdcg"}))
+	if err := s.UpsertSensor(ctx, store.Sensor{Name: "Termometer", DeviceID: "t3", Category: "wsdcg"}); !errors.Is(err, store.ErrDuplicate) {
+		t.Fatalf("duplicate name: %v", err)
+	}
+	list, err := s.ListSensors(ctx)
+	must(err)
+	if len(list) != 2 || list[0].Scales != `{"va_temperature":1}` || list[1].Scales != "{}" || list[0].AppName != "Termometer" {
+		t.Fatalf("list = %+v", list)
+	}
+	id := list[0].ID
+
+	// App rename is followed; empty scales don't overwrite.
+	must(s.UpsertSensor(ctx, store.Sensor{Name: "Vardagsrum", DeviceID: "t1", Category: "wsdcg"}))
+	x, err := s.GetSensor(ctx, "Vardagsrum")
+	must(err)
+	if x.ID != id || x.Scales != `{"va_temperature":1}` {
+		t.Fatalf("after rename: %+v", x)
+	}
+	// API rename sticks.
+	must(s.RenameSensor(ctx, id, "Mitt vardagsrum"))
+	must(s.UpsertSensor(ctx, store.Sensor{Name: "Vardagsrummet", DeviceID: "t1", Category: "wsdcg"}))
+	if x, _ = s.GetSensor(ctx, strconv.Itoa(id)); x.Name != "Mitt vardagsrum" {
+		t.Fatalf("API name lost: %+v", x)
+	}
+	if err := s.RenameSensor(ctx, id, "Termometer 2"); !errors.Is(err, store.ErrDuplicate) {
+		t.Fatalf("rename to taken: %v", err)
+	}
+	if err := s.RenameSensor(ctx, 999, "x"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("rename missing: %v", err)
+	}
+
+	f := func(v float64) *float64 { return &v }
+	b := "high"
+	must(s.InsertSensorReading(ctx, store.SensorReading{SensorID: id, Online: true, TemperatureC: f(20.5), HumidityPct: f(30), Battery: &b}))
+	time.Sleep(10 * time.Millisecond)
+	must(s.InsertSensorReading(ctx, store.SensorReading{SensorID: id, Online: true, TemperatureC: f(23.4), HumidityPct: f(27)}))
+	must(s.InsertSensorReading(ctx, store.SensorReading{SensorID: list[1].ID, Online: false}))
+
+	latest, err := s.LatestSensorReadings(ctx)
+	must(err)
+	if l := latest[id]; len(latest) != 2 || *l.TemperatureC != 23.4 || l.Battery != nil {
+		t.Fatalf("latest = %+v", latest)
+	}
+	hist, err := s.ListSensorReadings(ctx, id, time.Now().Add(-time.Hour))
+	must(err)
+	if len(hist) != 2 || *hist[0].TemperatureC != 20.5 || *hist[0].Battery != "high" {
+		t.Fatalf("history = %+v", hist)
+	}
+	n, err := s.PruneSensorReadings(ctx, time.Now().Add(time.Minute))
+	must(err)
+	if n != 3 {
+		t.Fatalf("pruned %d, want 3", n)
+	}
+}

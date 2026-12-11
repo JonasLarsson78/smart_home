@@ -112,7 +112,14 @@ func main() {
 		}
 		runner.SyncEvery = cfg.SyncInterval
 		if cfg.SyncInterval > 0 {
-			logger.Printf(" Synkar uttag från Tuya-appen var %s", cfg.SyncInterval)
+			logger.Printf(" Synkar uttag och sensorer från Tuya-appen var %s", cfg.SyncInterval)
+		}
+		runner.Sensors = &jobs.SensorPoller{
+			Store: st, Cloud: cloud, Hint: cfg.Tuya.DeviceHint, Log: logger, Retention: cfg.SensorRetention,
+		}
+		runner.SensorEvery = cfg.SensorInterval
+		if cfg.SensorInterval > 0 {
+			logger.Printf(" Läser sensorer (t.ex. termometrar) från Tuya-molnet var %s", cfg.SensorInterval)
 		}
 	}
 

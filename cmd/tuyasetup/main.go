@@ -59,10 +59,16 @@ func main() {
 
 	fmt.Println()
 	for _, name := range rep.Skipped {
-		fmt.Printf("  hoppar över %q (inte ett uttag)\n", name)
+		fmt.Printf("  hoppar över %q (varken uttag eller sensor)\n", name)
 	}
 	for _, p := range rep.Added {
 		fmt.Println(color.Green(fmt.Sprintf("  + nytt: %s (%s)", p.Name, where(p))))
+	}
+	for _, x := range rep.SensorsAdded {
+		fmt.Println(color.Green(fmt.Sprintf("  + ny sensor: %s", x.Name)))
+	}
+	for _, rn := range rep.SensorsRenamed {
+		fmt.Println(color.Cyan(fmt.Sprintf("  ~ nytt namn (sensor): %s → %s", rn.From, rn.To)))
 	}
 	for _, rn := range rep.Renamed {
 		fmt.Println(color.Cyan(fmt.Sprintf("  ~ nytt namn: %s → %s", rn.From, rn.To)))
@@ -73,7 +79,7 @@ func main() {
 	for _, name := range rep.NotFound {
 		fmt.Println(color.Yellow("  ? hittas inte på nätverket: " + name))
 	}
-	if len(rep.Added)+len(rep.Updated)+len(rep.Renamed) == 0 {
+	if len(rep.Added)+len(rep.Updated)+len(rep.Renamed)+len(rep.SensorsAdded)+len(rep.SensorsRenamed) == 0 {
 		fmt.Printf("  inga ändringar – alla %d uttag är redan inlagda\n", rep.Plugs)
 	}
 	if *dryRun {

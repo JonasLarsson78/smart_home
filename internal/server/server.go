@@ -51,6 +51,12 @@ func New(addr string, logger *log.Logger, keys auth.KeyStore, p handlers.Plugs) 
 	route("GET /groups/{gid}/timers", p.GroupTimers)
 	route("POST /groups/{gid}/timers", p.CreateGroupTimer)
 
+	route("GET /sensors", p.Sensors)
+	route("GET /sensors/{sid}", p.GetSensor)
+	route("PATCH /sensors/{sid}", p.UpdateSensor)
+	route("GET /sensors/{sid}/history", p.SensorHistory)
+	route("GET /sensors/{sid}/stats", p.SensorStats)
+
 	route("GET /plugs/{id}/timers", p.Timers)
 	route("POST /plugs/{id}/timers", p.CreateTimer)
 	route("DELETE /timers/{tid}", p.DeleteTimer)
