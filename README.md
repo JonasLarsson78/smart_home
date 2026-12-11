@@ -132,6 +132,10 @@ Alla routes ligger under **`/api/v1`** – sökvägarna nedan är relativa till 
 Undantaget är `/healthz`, som ligger direkt på roten. Alla utom `/healthz` kräver `Authorization: Bearer <api-nyckel>`.
 `{id}` är uttagets nummer eller namn. Gamla sökvägar utan `/api/v1` ger 404 med en hänvisning till den nya.
 
+**Postman:** importera `postman/smart_home.postman_collection.json` (alla routes med exempel). Sätt
+collection-variabeln `apiKey` till din nyckel – helst som *Current value*, så följer den inte med om
+collectionen exporteras – och stäng av *SSL certificate verification* (självsignerat certifikat).
+
 | Metod  | Path                          | Beskrivning                                           |
 |--------|-------------------------------|-------------------------------------------------------|
 | GET    | `/healthz`                    | Health check (öppen, **utan** `/api/v1`)              |

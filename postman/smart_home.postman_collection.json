@@ -1,0 +1,1016 @@
+{
+  "info": {
+    "_postman_id": "2e0831a0-4fa7-43d1-adf4-3b1ce92dc48a",
+    "name": "Smart Home API",
+    "description": "Alla routes i Go-API:t (Tuya-uttag, grupper, scheman, timers och sensorer).\n\n**Kom igång**\n1. Sätt collection-variabeln `apiKey` till din API-nyckel (`sk_...`). Spara den gärna som *Current value* så följer den inte med vid export/delning.\n2. `baseUrl` är `https://localhost:8081/api/v1` – byt `localhost` mot serverns IP om du anropar från en annan dator.\n3. Certifikatet är självsignerat: stäng av *Settings → General → SSL certificate verification* i Postman, eller lägg till `certs/cert.pem` under *Settings → Certificates → CA certificates*.\n\n`{{plugId}}`, `{{groupId}}` och `{{sensorId}}` kan vara nummer eller namn (namn med mellanslag måste URL-kodas, t.ex. `Hall%20-%20Taklampa`).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{apiKey}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "host",
+      "value": "https://localhost:8081",
+      "description": "Serverns adress (utan /api/v1)"
+    },
+    {
+      "key": "baseUrl",
+      "value": "{{host}}/api/v1",
+      "description": "Bas för alla API-routes"
+    },
+    {
+      "key": "apiKey",
+      "value": "",
+      "description": "Din API-nyckel, sk_... (skapas med: go run ./cmd/apikey create -name <namn>)"
+    },
+    {
+      "key": "plugId",
+      "value": "1",
+      "description": "Uttagets nummer eller namn"
+    },
+    {
+      "key": "groupId",
+      "value": "1",
+      "description": "Gruppens nummer eller namn"
+    },
+    {
+      "key": "sensorId",
+      "value": "1",
+      "description": "Sensorns nummer eller namn"
+    },
+    {
+      "key": "scheduleId",
+      "value": "1",
+      "description": "Schemats id (från listan över scheman)"
+    },
+    {
+      "key": "timerId",
+      "value": "1",
+      "description": "Timerns id (från listan över timers)"
+    }
+  ],
+  "item": [
+    {
+      "name": "Allmänt",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{host}}/healthz",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "healthz"
+              ]
+            },
+            "description": "Öppen, kräver ingen nyckel och ligger utanför /api/v1.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Hello",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/hello?name=Test",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "hello"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "Test",
+                  "description": "Valfritt namn"
+                }
+              ]
+            },
+            "description": "Testa att nyckeln fungerar."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Uttag",
+      "item": [
+        {
+          "name": "Lista uttag",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plugs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs"
+              ]
+            },
+            "description": "Alla uttag med läge (on, power_w). Alla frågas samtidigt; svarar ett uttag inte får det \"on\": null och \"error\"."
+          }
+        },
+        {
+          "name": "Synka från Tuya-appen",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "sync"
+              ]
+            },
+            "description": "Hämtar nya/flyttade/omdöpta uttag och sensorer från Tuya-kontot direkt (kan ta upp till några minuter)."
+          }
+        },
+        {
+          "name": "Hämta uttag",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}"
+              ]
+            },
+            "description": "Status: på/av (+ watt/volt/mA om uttaget mäter)."
+          }
+        },
+        {
+          "name": "Ändra uttag",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}"
+              ]
+            },
+            "description": "Ändra namn, IP och/eller protokollversion. Ett namn satt här behålls även om det byts i appen.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Taklampa\",\n  \"ip\": \"192.168.1.50\",\n  \"version\": \"3.3\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Slå på",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}/on",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}",
+                "on"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Slå av",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}/off",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}",
+                "off"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Växla",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}/toggle",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}",
+                "toggle"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Händelselogg",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}/history?limit=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}",
+                "history"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50",
+                  "description": "1–500"
+                }
+              ]
+            },
+            "description": "Varje på/av/växla, av vem och resultat."
+          }
+        },
+        {
+          "name": "Statushistorik",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}/status-history?hours=24",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}",
+                "status-history"
+              ],
+              "query": [
+                {
+                  "key": "hours",
+                  "value": "24",
+                  "description": "1–744 (31 dagar)"
+                }
+              ]
+            },
+            "description": "Insamlad status (var POLL_INTERVAL)."
+          }
+        },
+        {
+          "name": "Statistik per dag",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}/stats?days=7",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}",
+                "stats"
+              ],
+              "query": [
+                {
+                  "key": "days",
+                  "value": "7",
+                  "description": "1–90"
+                }
+              ]
+            },
+            "description": "Minuter på / online per dag."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Uttag – scheman och timers",
+      "item": [
+        {
+          "name": "Lista scheman",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}/schedules",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}",
+                "schedules"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Skapa schema (klockslag)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}/schedules",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}",
+                "schedules"
+              ]
+            },
+            "description": "Dagar: mon–sun / mån–sön, weekdays/vardagar, weekend/helg, eller tomt = alla.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"on\",\n  \"time\": \"07:00\",\n  \"days\": [\n    \"vardagar\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Skapa schema (solen)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}/schedules",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}",
+                "schedules"
+              ]
+            },
+            "description": "sun: sunrise/sunset (eller soluppgång/solnedgång), offset_minutes −180–180.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"on\",\n  \"sun\": \"sunset\",\n  \"offset_minutes\": -30,\n  \"days\": [\n    \"alla\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Lista timers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}/timers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}",
+                "timers"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Skapa timer (om X minuter)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}/timers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}",
+                "timers"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"off\",\n  \"in_minutes\": 120\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Skapa timer (vid tidpunkt)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/plugs/{{plugId}}/timers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plugs",
+                "{{plugId}}",
+                "timers"
+              ]
+            },
+            "description": "Lokal tid eller RFC 3339.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"off\",\n  \"at\": \"2026-12-11T23:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Scheman och timers (id)",
+      "item": [
+        {
+          "name": "Pausa/aktivera schema",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/schedules/{{scheduleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "schedules",
+                "{{scheduleId}}"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ta bort schema",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/schedules/{{scheduleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "schedules",
+                "{{scheduleId}}"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Ta bort timer",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/timers/{{timerId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "timers",
+                "{{timerId}}"
+              ]
+            },
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "Grupper",
+      "item": [
+        {
+          "name": "Lista grupper",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/groups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups"
+              ]
+            },
+            "description": "Med läge: gruppen är på om något uttag är på."
+          }
+        },
+        {
+          "name": "Skapa grupp",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups"
+              ]
+            },
+            "description": "Uttag anges med nummer eller namn.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Kontor\",\n  \"plugs\": [\n    1,\n    \"Taklampa\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Hämta grupp",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}"
+              ]
+            },
+            "description": "Gruppen med läget för varje uttag."
+          }
+        },
+        {
+          "name": "Ändra grupp",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}"
+              ]
+            },
+            "description": "name och/eller plugs (ersätter listan).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Kontoret\",\n  \"plugs\": [\n    1\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ta bort grupp",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}"
+              ]
+            },
+            "description": "Uttagen påverkas inte; gruppens scheman och timers tas bort."
+          }
+        },
+        {
+          "name": "Tänd gruppen",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/on",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "on"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Släck gruppen",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/off",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "off"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Växla gruppen",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/toggle",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "toggle"
+              ]
+            },
+            "description": "Släcker allt om något är tänt, annars tänds allt."
+          }
+        },
+        {
+          "name": "Gruppens händelser",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/history?limit=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "history"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50",
+                  "description": "1–500"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Gruppens scheman",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/schedules",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "schedules"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Skapa gruppschema",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/schedules",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "schedules"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"off\",\n  \"time\": \"23:00\",\n  \"days\": [\n    \"alla\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Gruppens timers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/timers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "timers"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Skapa grupptimer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/timers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "timers"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"off\",\n  \"in_minutes\": 120\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sensorer",
+      "item": [
+        {
+          "name": "Lista sensorer",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/sensors",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sensors"
+              ]
+            },
+            "description": "Med senaste värden: temperatur, luftfuktighet, batteri. time = när API:t läste från molnet."
+          }
+        },
+        {
+          "name": "Hämta sensor",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/sensors/{{sensorId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sensors",
+                "{{sensorId}}"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Byt namn på sensor",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/sensors/{{sensorId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sensors",
+                "{{sensorId}}"
+              ]
+            },
+            "description": "Behålls även om namnet ändras i appen.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Vardagsrum\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Sensorhistorik",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/sensors/{{sensorId}}/history?hours=24",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sensors",
+                "{{sensorId}}",
+                "history"
+              ],
+              "query": [
+                {
+                  "key": "hours",
+                  "value": "24",
+                  "description": "1–2160"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Sensorstatistik per dag",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/sensors/{{sensorId}}/stats?days=7",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sensors",
+                "{{sensorId}}",
+                "stats"
+              ],
+              "query": [
+                {
+                  "key": "days",
+                  "value": "7",
+                  "description": "1–365"
+                }
+              ]
+            },
+            "description": "Lägsta/högsta/medel per dag."
+          }
+        }
+      ]
+    }
+  ]
+}
