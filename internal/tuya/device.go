@@ -367,11 +367,18 @@ func cmpOr(a, b string) string {
 }
 
 // DetectVersion finds the protocol version by trying each supported version in turn
-// (3.3 first, the most common). A plug that doesn't answer at all gets one more chance,
-// since Wi-Fi plugs in power-save mode sometimes miss a connection.
+// (3.3 first, the most common). A plug that doesn't answer at all gets two more chances,
+// since Wi-Fi plugs in power-save mode sometimes ignore connections for a few seconds.
 func DetectVersion(ctx context.Context, id, key, ip string) (string, error) {
 	var lastErr error
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(2 * time.Second):
+			}
+		}
 		unreachable := true
 		for _, v := range []string{"3.3", "3.4", "3.5"} {
 			d := &Device{ID: id, Key: key, IP: ip, Version: v, Timeout: 4 * time.Second}

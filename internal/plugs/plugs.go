@@ -65,7 +65,9 @@ type Registry struct {
 }
 
 // Set replaces the plugs. Unchanged plugs keep their device, so in-flight requests and
-// per-device locking are unaffected. Invalid entries are skipped and returned as errors.
+// per-device locking are unaffected. Plugs without an IP address (not found on the network
+// yet – the sync keeps looking) are left out quietly; other invalid entries are skipped and
+// returned as errors.
 func (r *Registry) Set(cfgs []Config) []error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -78,6 +80,9 @@ func (r *Registry) Set(cfgs []Config) []error {
 	for _, c := range cfgs {
 		if p, ok := old[c.ID]; ok && p.cfg == c {
 			list = append(list, p)
+			continue
+		}
+		if c.IP == "" {
 			continue
 		}
 		dev := &tuya.Device{ID: c.DeviceID, Key: c.Key, IP: c.IP, Version: c.Version}
