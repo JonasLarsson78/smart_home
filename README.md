@@ -73,7 +73,7 @@ Lägg till uttaget i Smart Life-/Tuya-appen – sedan dyker det upp i API:t av s
      genom att prova nyckeln mot allt med Tuya-porten 6668 öppen – fungerar även i Docker)
    - **uttag som fått ny IP-adress** eller **parats om** (ny local key) hittas igen
    - hittas ett uttag inte (t.ex. strömlöst) provas det igen efter 2 minuter
-   - namn du satt via `PATCH /plugs/{id}` behålls
+   - **namnbyten i appen** följer med – men ett namn du satt via `PATCH /plugs/{id}` behålls
 
    Vill du inte vänta: `POST /plugs/sync` eller `npm run setup` (samma sak, med utskrift).
 
@@ -115,7 +115,7 @@ Alla utom `/healthz` kräver `Authorization: Bearer <api-nyckel>`. `{id}` är ut
 | Metod  | Path                          | Beskrivning                                           |
 |--------|-------------------------------|-------------------------------------------------------|
 | GET    | `/healthz`                    | Health check (öppen)                                  |
-| GET    | `/plugs`                      | Lista uttag                                           |
+| GET    | `/plugs`                      | Lista uttag med läge (på/av, watt) – frågar alla samtidigt |
 | POST   | `/plugs/sync`                 | Hämta nya/flyttade uttag från Tuya-appen nu           |
 | GET    | `/plugs/{id}`                 | Status: på/av (+ watt/volt/mA om uttaget mäter)       |
 | PATCH  | `/plugs/{id}`                 | Ändra `{"name","ip","version"}`                       |

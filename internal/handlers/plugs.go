@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jonas/go_api/internal/auth"
@@ -41,9 +42,36 @@ func (h Plugs) loc() *time.Location {
 
 // ---------- plugs ----------
 
-// List handles GET /plugs.
+// plugListItem is one plug in GET /plugs, with its current state.
+type plugListItem struct {
+	*plugs.Plug
+	On     *bool    `json:"on"` // null if the plug didn't answer
+	PowerW *float64 `json:"power_w,omitempty"`
+	Error  string   `json:"error,omitempty"`
+}
+
+// List handles GET /plugs. All plugs are asked for their state in parallel.
 func (h Plugs) List(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, h.Registry.List())
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	list := h.Registry.List()
+	out := make([]plugListItem, len(list))
+	var wg sync.WaitGroup
+	for i, p := range list {
+		out[i].Plug = p
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, err := p.Status(ctx)
+			if err != nil {
+				out[i].Error = "svarar inte"
+				return
+			}
+			out[i].On, out[i].PowerW = &st.On, st.PowerW
+		}()
+	}
+	wg.Wait()
+	writeJSON(w, http.StatusOK, out)
 }
 
 // Get handles GET /plugs/{id}.

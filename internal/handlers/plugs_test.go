@@ -102,3 +102,26 @@ func TestPlugs(t *testing.T) {
 		t.Errorf("first event = %+v", first)
 	}
 }
+
+func TestListShowsOnOff(t *testing.T) {
+	reg := &plugs.Registry{}
+	reg.Add(plugs.New(1, "lampa", &fakeDevice{dps: map[string]any{"1": true, "19": 235.0}}))
+	reg.Add(plugs.New(2, "släckt", &fakeDevice{dps: map[string]any{"1": false}}))
+	reg.Add(plugs.New(3, "trasig", &fakeDevice{fail: true}))
+	rec := httptest.NewRecorder()
+	Plugs{Registry: reg}.List(rec, httptest.NewRequest("GET", "/plugs", nil))
+
+	var got []map[string]any
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil || rec.Code != 200 || len(got) != 3 {
+		t.Fatalf("%d %v %v", rec.Code, err, got)
+	}
+	if g := got[0]; g["id"] != 1.0 || g["name"] != "lampa" || g["on"] != true || g["power_w"] != 23.5 {
+		t.Errorf("plug 1 = %v", g)
+	}
+	if g := got[1]; g["on"] != false || g["error"] != nil {
+		t.Errorf("plug 2 = %v", g)
+	}
+	if g := got[2]; g["on"] != nil || g["error"] != "svarar inte" {
+		t.Errorf("plug 3 = %v", g)
+	}
+}
