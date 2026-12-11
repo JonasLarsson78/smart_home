@@ -2,8 +2,10 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,7 +30,20 @@ type Config struct {
 	Retention    time.Duration // how long status history is kept
 	Place        *sun.Location // LATITUDE/LONGITUDE, for sunrise/sunset schedules
 	PlaceErr     error         // set if LATITUDE/LONGITUDE are present but invalid
+
+	Tuya         Tuya
+	SyncInterval time.Duration  // how often plugs are synced from the Tuya account; 0 = off
+	LANSubnets   []netip.Prefix // LAN_SUBNET: where to look for plugs (needed in Docker before the first plug)
+	LANErr       error
 }
+
+// Tuya holds the Tuya IoT project credentials (used to fetch plugs and their keys).
+type Tuya struct {
+	AccessID, AccessSecret, Region, DeviceHint string
+}
+
+// Enabled reports whether the Tuya cloud can be used.
+func (t Tuya) Enabled() bool { return t.AccessID != "" && t.AccessSecret != "" }
 
 var dotenvOnce sync.Once
 
@@ -52,7 +67,32 @@ func Load() Config {
 		Retention:    time.Duration(getInt("STATUS_RETENTION_DAYS", 90)) * 24 * time.Hour,
 	}
 	c.Place, c.PlaceErr = loadPlace()
+	c.Tuya = Tuya{
+		AccessID:     os.Getenv("TUYA_ACCESS_ID"),
+		AccessSecret: os.Getenv("TUYA_ACCESS_SECRET"),
+		Region:       getEnv("TUYA_REGION", "us"),
+		DeviceHint:   os.Getenv("TUYA_DEVICE_ID"),
+	}
+	c.SyncInterval = getDuration("TUYA_SYNC_INTERVAL", 10*time.Minute)
+	c.LANSubnets, c.LANErr = loadSubnets(os.Getenv("LAN_SUBNET"))
 	return c
+}
+
+// loadSubnets parses LAN_SUBNET, e.g. "192.168.1.0/24" (several separated by commas).
+func loadSubnets(v string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, part := range strings.Split(v, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(part)
+		if err != nil || !p.Addr().Is4() {
+			return nil, fmt.Errorf("LAN_SUBNET %q är inte ett IPv4-nät, t.ex. 192.168.1.0/24", part)
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
 }
 
 func loadPlace() (*sun.Location, error) {

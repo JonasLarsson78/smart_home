@@ -14,6 +14,7 @@ import (
 	"github.com/jonas/go_api/internal/control"
 	"github.com/jonas/go_api/internal/jobs"
 	"github.com/jonas/go_api/internal/plugs"
+	"github.com/jonas/go_api/internal/plugsync"
 	"github.com/jonas/go_api/internal/store"
 	"github.com/jonas/go_api/internal/sun"
 	"github.com/jonas/go_api/internal/tuya"
@@ -25,6 +26,7 @@ type Plugs struct {
 	Control      *control.Controller
 	Store        *store.Store
 	Reload       func(context.Context) error // re-reads plugs from the database
+	Sync         func(context.Context) (plugsync.Report, error)
 	Loc          *time.Location
 	PollInterval time.Duration
 	Place        *sun.Location // for sunrise/sunset schedules; nil if LATITUDE/LONGITUDE aren't set
@@ -492,6 +494,23 @@ func (h Plugs) DeleteTimer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// SyncNow handles POST /plugs/sync: fetch plugs from the Tuya account right away instead of
+// waiting for the background sync (new plugs from the app, moved plugs).
+func (h Plugs) SyncNow(w http.ResponseWriter, r *http.Request) {
+	if h.Sync == nil {
+		writeError(w, http.StatusServiceUnavailable, errors.New("synk mot Tuya är inte konfigurerad"))
+		return
+	}
+	// Scanning the network can take longer than the server's normal write timeout.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(4 * time.Minute))
+	rep, err := h.Sync(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
 }
 
 // ---------- helpers ----------

@@ -22,8 +22,10 @@ import (
 	"github.com/jonas/go_api/internal/handlers"
 	"github.com/jonas/go_api/internal/jobs"
 	"github.com/jonas/go_api/internal/plugs"
+	"github.com/jonas/go_api/internal/plugsync"
 	"github.com/jonas/go_api/internal/server"
 	"github.com/jonas/go_api/internal/store"
+	"github.com/jonas/go_api/internal/tuyacloud"
 )
 
 func main() {
@@ -81,6 +83,39 @@ func main() {
 			}
 		},
 	}
+	// Keep plugs in step with the Tuya account: plugs added in the app show up by themselves.
+	switch {
+	case !cfg.Tuya.Enabled():
+		warn("TUYA_ACCESS_ID/TUYA_ACCESS_SECRET saknas – nya uttag från Tuya-appen läggs inte till automatiskt")
+	case cfg.LANErr != nil:
+		warn("%v – automatisk synk av uttag är avstängd", cfg.LANErr)
+	default:
+		cloud, err := tuyacloud.New(cfg.Tuya.Region, cfg.Tuya.AccessID, cfg.Tuya.AccessSecret)
+		if err != nil {
+			warn("Tuya: %v – automatisk synk av uttag är avstängd", err)
+			break
+		}
+		runner.Syncer = &plugsync.Syncer{
+			Cloud: cloud, Store: st, DeviceHint: cfg.Tuya.DeviceHint, Subnets: cfg.LANSubnets,
+			Listen: 3 * time.Second,
+			Reachable: func(ctx context.Context, deviceID string) bool {
+				for _, p := range registry.List() {
+					if p.DeviceID() == deviceID {
+						cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+						defer cancel()
+						_, err := p.Status(cctx)
+						return err == nil
+					}
+				}
+				return false // not loaded (e.g. no IP yet)
+			},
+		}
+		runner.SyncEvery = cfg.SyncInterval
+		if cfg.SyncInterval > 0 {
+			logger.Printf(" Synkar uttag från Tuya-appen var %s", cfg.SyncInterval)
+		}
+	}
+
 	if err := runner.ReloadPlugs(ctx); err != nil {
 		fatal("Kunde inte läsa uttag: %v", err)
 	}
@@ -88,12 +123,13 @@ func main() {
 		logger.Printf(" Uttag %d: %s (%s, v%s)", p.Num, color.Bold(p.Name), p.IP, p.Version)
 	}
 	if len(registry.List()) == 0 {
-		warn("Inga uttag i databasen. Lägg till med: go run ./cmd/tuyasetup")
+		warn("Inga uttag i databasen än – lägg till dem i Tuya-/Smart Life-appen, så hämtas de automatiskt")
 	}
 
 	srv := server.New(":"+cfg.Port, logger, st, handlers.Plugs{
 		Registry: registry, Control: controller, Store: st, Reload: runner.ReloadPlugs,
 		Loc: time.Local, PollInterval: cfg.PollInterval, Place: cfg.Place,
+		Sync: runner.SyncNow,
 	})
 
 	scheme := "http"

@@ -2,14 +2,17 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jonas/go_api/internal/control"
 	"github.com/jonas/go_api/internal/plugs"
+	"github.com/jonas/go_api/internal/plugsync"
 	"github.com/jonas/go_api/internal/store"
 	"github.com/jonas/go_api/internal/sun"
 )
@@ -27,7 +30,13 @@ type Runner struct {
 	ReloadEvery   time.Duration
 	OnPlugsLoaded func(errs []error) // called after each reload (for logging)
 
+	// Sync keeps the plugs in step with the Tuya account (nil = off).
+	Syncer    *plugsync.Syncer
+	SyncEvery time.Duration
+
 	sunLoggedFor string // date the sun times were last logged for
+	lastSyncLog  string // what the last sync warned about, so it's logged only when it changes
+	syncMu       sync.Mutex
 }
 
 // ReloadPlugs reads the plugs from the database into the registry.
@@ -47,12 +56,77 @@ func (r *Runner) ReloadPlugs(ctx context.Context) error {
 	return nil
 }
 
+// SyncNow fetches the plugs from the Tuya account, adds new ones, follows plugs that moved,
+// and reloads. New and changed plugs are always logged; problems only when they change.
+func (r *Runner) SyncNow(ctx context.Context) (plugsync.Report, error) {
+	if r.Syncer == nil {
+		return plugsync.Report{}, errors.New("synk mot Tuya är avstängd (TUYA_ACCESS_ID/TUYA_ACCESS_SECRET saknas)")
+	}
+	r.syncMu.Lock() // background sync and POST /plugs/sync take turns
+	defer r.syncMu.Unlock()
+	sctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	rep, err := r.Syncer.Sync(sctx)
+
+	for _, p := range rep.Added {
+		where := p.IP + ", v" + p.Version
+		if p.IP == "" {
+			where = "inte hittat på nätverket än"
+		}
+		r.Log.Printf(" Nytt uttag från Tuya-appen: %s (%s)", p.Name, where)
+	}
+	for _, p := range rep.Updated {
+		r.Log.Printf(" Uttag %d (%s) uppdaterat: %s, v%s", p.ID, p.Name, p.IP, p.Version)
+	}
+	warning := ""
+	switch {
+	case err != nil:
+		warning = "Synk mot Tuya misslyckades: " + err.Error()
+	case len(rep.NotFound) > 0:
+		warning = "Hittar inte på nätverket: " + strings.Join(rep.NotFound, ", ") +
+			" – är de strömsatta? I Docker: sätt LAN_SUBNET i .env om inga uttag hittats tidigare"
+	}
+	if warning != r.lastSyncLog {
+		r.lastSyncLog = warning
+		if warning != "" {
+			r.Log.Printf(" %s", warning)
+		} else if rep.Plugs > 0 { // the previous problem is gone
+			r.Log.Printf(" Alla %d uttag i Tuya-kontot hittas igen", rep.Plugs)
+		}
+	}
+	if err == nil && len(rep.Added)+len(rep.Updated) > 0 {
+		if rerr := r.ReloadPlugs(ctx); rerr != nil {
+			r.Log.Printf(" kunde inte läsa uttag från databasen: %v", rerr)
+		}
+	}
+	return rep, err
+}
+
+// syncLoop syncs every SyncEvery, but retries after 2 minutes while some plug from the
+// app can't be found (Wi-Fi plugs in power-save mode sometimes don't answer).
+func (r *Runner) syncLoop(ctx context.Context) {
+	for {
+		wait := r.SyncEvery
+		if rep, err := r.SyncNow(ctx); err == nil && len(rep.NotFound) > 0 && wait > 2*time.Minute {
+			wait = 2 * time.Minute
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
 // Start runs all background loops until ctx is cancelled.
 func (r *Runner) Start(ctx context.Context) {
 	go r.every(ctx, 20*time.Second, r.runSchedulesAndTimers)
 	if r.PollInterval > 0 {
 		go r.every(ctx, r.PollInterval, r.poll)
 		go r.every(ctx, time.Hour, r.prune)
+	}
+	if r.Syncer != nil && r.SyncEvery > 0 {
+		go r.syncLoop(ctx)
 	}
 	if r.ReloadEvery > 0 {
 		go r.every(ctx, r.ReloadEvery, func(ctx context.Context) {

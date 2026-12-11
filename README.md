@@ -1,6 +1,7 @@
 # go_api
 
-Ett Go-API (endast standardbiblioteket) som styr Tuya-smartuttag lokalt i nätverket.
+Ett Go-API som styr Tuya-smartuttag lokalt i nätverket, med grupper, scheman (även efter
+solen), timers och historik i MySQL.
 Körs i Docker, med HTTPS och API-nycklar.
 
 ## Struktur
@@ -8,15 +9,16 @@ Körs i Docker, med HTTPS och API-nycklar.
 ```
 cmd/api/              # servern, graceful shutdown
 cmd/apikey/           # verktyg: skapa / lista / spärra API-nycklar
-cmd/tuyasetup/        # hämtar uttag från Tuya-molnet + hittar dem i nätverket → .env
+cmd/tuyasetup/        # kör synken mot Tuya-kontot direkt, med utskrift
 internal/tuya/        # lokalt Tuya-protokoll (3.3, 3.4, 3.5) + nätverkssökning
-internal/tuyacloud/   # Tuya moln-API (bara för setup)
+internal/tuyacloud/   # Tuya moln-API (uttag, namn och nycklar)
+internal/plugsync/    # håller uttagen i databasen i takt med Tuya-appen
 internal/plugs/       # uttag: på/av/växla/status/energi
 internal/db/          # MySQL-anslutning + migreringar (internal/db/migrations/*.sql)
 internal/store/       # alla SQL-frågor
 internal/control/     # kör åtgärder på uttag och loggar dem som händelser
 internal/jobs/        # bakgrund: scheman, timers, statusinsamling
-internal/auth/        # API-nyckel-middleware + nyckelfil (bara hashar sparas)
+internal/auth/        # API-nyckel-middleware (bara hashar av nycklarna sparas)
 internal/config/      # konfiguration via env-variabler
 internal/server/      # routes + request-loggning
 internal/handlers/    # HTTP-handlers
@@ -57,18 +59,25 @@ Nya och spärrade nycklar gäller direkt – servern behöver inte startas om.
 
 ## Uttag (Tuya)
 
-1. Lägg Tuya-projektets uppgifter i `.env`:
+Lägg till uttaget i Smart Life-/Tuya-appen – sedan dyker det upp i API:t av sig självt.
+
+1. Lägg Tuya-projektets uppgifter och ditt hemnät i `.env`:
    ```
    TUYA_ACCESS_ID=...
    TUYA_ACCESS_SECRET=...
-   TUYA_REGION=us        # Western America = us, Central Europe = eu
+   TUYA_REGION=us             # Western America = us, Central Europe = eu
+   LAN_SUBNET=192.168.1.0/24  # där uttagen finns
    ```
-2. `make setup` (eller `go run ./cmd/tuyasetup`) – hämtar namn, id och local key från molnet,
-   söker upp IP och protokollversion i nätverket och sparar uttagen i databasen.
-   Hittas ett uttag inte: sätt IP:n med `PATCH /plugs/{id}` och kör igen, så provas versionen fram.
-3. API:t läser in ändringar inom 30 sekunder. Molnet används inte när API:t kör – allt går lokalt.
+2. Starta API:t. Var 10:e minut (`TUYA_SYNC_INTERVAL`) och vid start hämtas uttagen från Tuya-kontot:
+   - **nya uttag** läggs till och letas upp i nätverket (först via uttagens sändningar, sedan
+     genom att prova nyckeln mot allt med Tuya-porten 6668 öppen – fungerar även i Docker)
+   - **uttag som fått ny IP-adress** eller **parats om** (ny local key) hittas igen
+   - hittas ett uttag inte (t.ex. strömlöst) provas det igen efter 2 minuter
+   - namn du satt via `PATCH /plugs/{id}` behålls
 
-Om ett uttag paras om i Smart Life-appen får det en ny local key – kör `make setup` igen.
+   Vill du inte vänta: `POST /plugs/sync` eller `npm run setup` (samma sak, med utskrift).
+
+Själva styrningen går alltid lokalt – molnet används bara för att hitta uttag och deras nycklar.
 
 ```sh
 curl -k -H "Authorization: Bearer sk_..." https://localhost:8081/plugs
@@ -107,6 +116,7 @@ Alla utom `/healthz` kräver `Authorization: Bearer <api-nyckel>`. `{id}` är ut
 |--------|-------------------------------|-------------------------------------------------------|
 | GET    | `/healthz`                    | Health check (öppen)                                  |
 | GET    | `/plugs`                      | Lista uttag                                           |
+| POST   | `/plugs/sync`                 | Hämta nya/flyttade uttag från Tuya-appen nu           |
 | GET    | `/plugs/{id}`                 | Status: på/av (+ watt/volt/mA om uttaget mäter)       |
 | PATCH  | `/plugs/{id}`                 | Ändra `{"name","ip","version"}`                       |
 | POST   | `/plugs/{id}/on` `/off` `/toggle` | Slå på / av / växla (loggas i historiken)         |
@@ -155,7 +165,9 @@ Alla scheman visar `next_run`.
 | `POLL_INTERVAL` | `1m`               | hur ofta status sparas (`0` = av)             |
 | `STATUS_RETENTION_DAYS` | `90`       | hur länge statushistorik sparas               |
 | `LATITUDE`, `LONGITUDE` | –          | din position (ort räcker), för solscheman     |
-| `TUYA_ACCESS_ID/_SECRET/_REGION` | – | Tuya-projektet, bara för `make setup`      |
+| `TUYA_ACCESS_ID/_SECRET/_REGION` | – | Tuya-projektet, för att hitta uttag och nycklar |
+| `LAN_SUBNET`    | –                  | hemnätet där uttagen letas, t.ex. `192.168.1.0/24` |
+| `TUYA_SYNC_INTERVAL` | `10m`         | hur ofta nya uttag hämtas från appen (`0` = av) |
 
 `.env` läses automatiskt (både lokalt och av docker compose). Den checkas inte in.
 

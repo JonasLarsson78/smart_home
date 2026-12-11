@@ -1,43 +1,39 @@
-// Command tuyasetup fetches your Tuya devices (id, name, local key) from the Tuya cloud,
-// finds their LAN IP and protocol version, and saves them in the database.
-// After this the API controls the plugs locally; the cloud is not used at runtime.
+// Command tuyasetup fetches your plugs (id, name, local key) from the Tuya account, finds
+// them on the network and saves them in the database. The API does the same thing by
+// itself every TUYA_SYNC_INTERVAL; this command is for running it right away with output.
 //
 //	go run ./cmd/tuyasetup            # needs TUYA_ACCESS_ID / TUYA_ACCESS_SECRET in .env
 package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/jonas/go_api/internal/color"
 	"github.com/jonas/go_api/internal/config"
 	"github.com/jonas/go_api/internal/db"
+	"github.com/jonas/go_api/internal/plugsync"
 	"github.com/jonas/go_api/internal/store"
-	"github.com/jonas/go_api/internal/tuya"
 	"github.com/jonas/go_api/internal/tuyacloud"
 )
 
-// Tuya categories that are plugs/switches with data point 1 = on/off.
-var plugCategories = map[string]bool{"cz": true, "pc": true, "kg": true, "tdq": true}
-
 func main() {
-	scanFor := flag.Duration("scan", 15*time.Second, "hur länge nätverket söks av")
+	listen := flag.Duration("listen", 10*time.Second, "hur länge man lyssnar efter uttagens sändningar")
 	dryRun := flag.Bool("dry-run", false, "visa bara, spara inget")
 	flag.Parse()
 
 	cfg := config.Load() // also reads .env
-	id, secret := os.Getenv("TUYA_ACCESS_ID"), os.Getenv("TUYA_ACCESS_SECRET")
-	region := cmpOr(os.Getenv("TUYA_REGION"), "us")
-	if id == "" || secret == "" {
+	if !cfg.Tuya.Enabled() {
 		fail("TUYA_ACCESS_ID och TUYA_ACCESS_SECRET måste finnas i .env")
 	}
+	if cfg.LANErr != nil {
+		fail("%v", cfg.LANErr)
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	database, err := db.Open(ctx, cfg.DB)
 	if err != nil {
@@ -46,122 +42,53 @@ func main() {
 	defer database.Close()
 	st := store.New(database)
 
-	// 1. Cloud: ids, names and local keys
-	fmt.Printf("1/3 Hämtar enheter från Tuya-molnet (region %s)...\n", region)
-	client, err := tuyacloud.New(region, id, secret)
+	cloud, err := tuyacloud.New(cfg.Tuya.Region, cfg.Tuya.AccessID, cfg.Tuya.AccessSecret)
 	if err != nil {
 		fail("%v", err)
 	}
-	devices, err := client.Devices(ctx, os.Getenv("TUYA_DEVICE_ID"))
+	s := &plugsync.Syncer{
+		Cloud: cloud, Store: st, DeviceHint: cfg.Tuya.DeviceHint, Subnets: cfg.LANSubnets,
+		Listen: *listen, DryRun: *dryRun,
+		Progress: func(format string, args ...any) { fmt.Printf(format+"\n", args...) },
+	}
+	rep, err := s.Sync(ctx)
 	if err != nil {
-		fail("%v\n\nTips: kontrollera att appkontot är länkat i projektet (Devices → Link App Account)\noch att TUYA_REGION stämmer med projektets Data Center.", err)
-	}
-	var found []tuyacloud.Device
-	for _, d := range devices {
-		if plugCategories[d.Category] {
-			found = append(found, d)
-		} else {
-			fmt.Printf("    hoppar över %q (kategori %s, inte ett uttag)\n", d.Name, d.Category)
-		}
-	}
-	if len(found) == 0 {
-		fail("hittade inga uttag i kontot (%d enheter totalt)", len(devices))
-	}
-	fmt.Printf("    hittade %d uttag\n", len(found))
-
-	// 2. LAN: IP addresses and protocol versions
-	fmt.Printf("2/3 Söker efter uttagen på nätverket (%s)...\n", *scanFor)
-	want := map[string]bool{}
-	for _, d := range found {
-		want[d.ID] = true
-	}
-	var mu sync.Mutex
-	lan := map[string]tuya.Found{}
-	scanCtx, stopScan := context.WithTimeout(ctx, *scanFor)
-	err = tuya.Discover(scanCtx, func(f tuya.Found) {
-		mu.Lock()
-		defer mu.Unlock()
-		if want[f.ID] {
-			lan[f.ID] = f
-			fmt.Printf("    %s på %s (v%s)\n", f.ID, f.IP, f.Version)
-			if len(lan) == len(want) {
-				stopScan()
-			}
-		}
-	})
-	stopScan()
-	if err != nil {
-		fmt.Println(color.Yellow("    kunde inte lyssna efter enheter: " + err.Error()))
+		fail("%v\n\nTips: kontrollera att appkontot är länkat i projektet (Devices → Link App Account)\n"+
+			"och att TUYA_REGION stämmer med projektets Data Center.", err)
 	}
 
-	// Plugs already in the database with an IP but not seen on the LAN: detect the version by trying.
-	existing, err := st.ListPlugs(ctx)
-	if err != nil {
-		fail("%v", err)
+	fmt.Println()
+	for _, name := range rep.Skipped {
+		fmt.Printf("  hoppar över %q (inte ett uttag)\n", name)
 	}
-	knownIP := map[string]string{}
-	for _, p := range existing {
-		knownIP[p.DeviceID] = p.IP
+	for _, p := range rep.Added {
+		fmt.Println(color.Green(fmt.Sprintf("  + nytt: %s (%s)", p.Name, where(p))))
 	}
-	for _, d := range found {
-		if _, ok := lan[d.ID]; ok || knownIP[d.ID] == "" {
-			continue
-		}
-		ip := knownIP[d.ID]
-		fmt.Printf("    %s: provar protokollversioner mot %s...\n", d.Name, ip)
-		dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		v, err := tuya.DetectVersion(dctx, d.ID, d.LocalKey, ip)
-		cancel()
-		if err != nil {
-			fmt.Println(color.Yellow("    " + err.Error()))
-			continue
-		}
-		lan[d.ID] = tuya.Found{ID: d.ID, IP: ip, Version: v}
+	for _, p := range rep.Updated {
+		fmt.Println(color.Cyan(fmt.Sprintf("  ~ uppdaterat: %s (%s)", p.Name, where(p))))
 	}
-
-	// 3. Save
-	fmt.Println("3/3 Sparar i databasen...")
-	missing := 0
-	for _, d := range found {
-		f := lan[d.ID]
-		where := fmt.Sprintf("%s, v%s", f.IP, f.Version)
-		if f.Version == "" {
-			missing++
-			where = color.Yellow("inte hittad på nätverket")
-		}
-		fmt.Printf("    %-25s %s  (%s)\n", d.Name, d.ID, where)
-		if *dryRun {
-			continue
-		}
-		// Empty IP/version keep whatever the database already has.
-		err := st.UpsertPlug(ctx, store.Plug{Name: d.Name, DeviceID: d.ID, LocalKey: d.LocalKey, IP: f.IP, Version: f.Version})
-		if errors.Is(err, store.ErrDuplicate) {
-			err = st.UpsertPlug(ctx, store.Plug{Name: d.Name + " (" + d.ID[len(d.ID)-4:] + ")", DeviceID: d.ID, LocalKey: d.LocalKey, IP: f.IP, Version: f.Version})
-		}
-		if err != nil {
-			fail("kunde inte spara %s: %v", d.Name, err)
-		}
+	for _, name := range rep.NotFound {
+		fmt.Println(color.Yellow("  ? hittas inte på nätverket: " + name))
+	}
+	if len(rep.Added)+len(rep.Updated) == 0 {
+		fmt.Printf("  inga ändringar – alla %d uttag är redan inlagda\n", rep.Plugs)
 	}
 	if *dryRun {
 		fmt.Println("\n(dry-run – inget sparades)")
 		return
 	}
-	fmt.Println()
-	fmt.Println(color.Green(fmt.Sprintf("Klart! %d uttag sparade.", len(found))))
-	if missing > 0 {
-		fmt.Println(color.Yellow(fmt.Sprintf(
-			"%d uttag hittades inte på nätverket. Sätt IP:n med\n"+
-				"  curl -k -X PATCH -H \"Authorization: Bearer sk_...\" -d '{\"ip\":\"192.168.1.x\"}' https://localhost:8081/plugs/<id>\n"+
-				"och kör tuyasetup igen, så provas protokollversionen fram.", missing)))
+	if len(rep.NotFound) > 0 {
+		fmt.Println(color.Yellow("\nKontrollera att uttagen är strömsatta och anslutna till wifi. De sparas ändå\n" +
+			"och kommer in i API:t automatiskt när de hittas."))
 	}
-	fmt.Println("API:t läser in ändringar inom 30 sekunder.")
+	fmt.Println("\nAPI:t läser in ändringar inom 30 sekunder.")
 }
 
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
+func where(p store.Plug) string {
+	if p.IP == "" {
+		return "inte hittat på nätverket än"
 	}
-	return b
+	return p.IP + ", v" + p.Version
 }
 
 func fail(format string, args ...any) {

@@ -99,6 +99,9 @@ func (r *Registry) Add(p *Plug) {
 }
 
 // New creates a plug backed by dev.
+// DeviceID is the Tuya device id.
+func (p *Plug) DeviceID() string { return p.cfg.DeviceID }
+
 func New(num int, name string, dev Device) *Plug { return &Plug{Num: num, Name: name, dev: dev} }
 
 func (r *Registry) List() []*Plug {

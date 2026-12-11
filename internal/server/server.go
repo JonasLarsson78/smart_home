@@ -21,6 +21,7 @@ func New(addr string, logger *log.Logger, keys auth.KeyStore, p handlers.Plugs) 
 	route("GET /hello", handlers.Hello)
 
 	route("GET /plugs", p.List)
+	route("POST /plugs/sync", p.SyncNow)
 	route("GET /plugs/{id}", p.Get)
 	route("PATCH /plugs/{id}", p.Update)
 	route("POST /plugs/{id}/on", p.On)
