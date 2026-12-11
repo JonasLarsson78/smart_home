@@ -75,6 +75,9 @@ func (r *Runner) SyncNow(ctx context.Context) (plugsync.Report, error) {
 		}
 		r.Log.Printf(" Nytt uttag från Tuya-appen: %s (%s)", p.Name, where)
 	}
+	for _, rn := range rep.Renamed {
+		r.Log.Printf(" Uttag %d bytte namn i Tuya-appen: %s → %s", rn.ID, rn.From, rn.To)
+	}
 	for _, p := range rep.Updated {
 		r.Log.Printf(" Uttag %d (%s) uppdaterat: %s, v%s", p.ID, p.Name, p.IP, p.Version)
 	}
@@ -94,7 +97,7 @@ func (r *Runner) SyncNow(ctx context.Context) (plugsync.Report, error) {
 			r.Log.Printf(" Alla %d uttag i Tuya-kontot hittas igen", rep.Plugs)
 		}
 	}
-	if err == nil && len(rep.Added)+len(rep.Updated) > 0 {
+	if err == nil && len(rep.Added)+len(rep.Updated)+len(rep.Renamed) > 0 {
 		if rerr := r.ReloadPlugs(ctx); rerr != nil {
 			r.Log.Printf(" kunde inte läsa uttag från databasen: %v", rerr)
 		}

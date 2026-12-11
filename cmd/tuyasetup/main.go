@@ -64,13 +64,16 @@ func main() {
 	for _, p := range rep.Added {
 		fmt.Println(color.Green(fmt.Sprintf("  + nytt: %s (%s)", p.Name, where(p))))
 	}
+	for _, rn := range rep.Renamed {
+		fmt.Println(color.Cyan(fmt.Sprintf("  ~ nytt namn: %s → %s", rn.From, rn.To)))
+	}
 	for _, p := range rep.Updated {
 		fmt.Println(color.Cyan(fmt.Sprintf("  ~ uppdaterat: %s (%s)", p.Name, where(p))))
 	}
 	for _, name := range rep.NotFound {
 		fmt.Println(color.Yellow("  ? hittas inte på nätverket: " + name))
 	}
-	if len(rep.Added)+len(rep.Updated) == 0 {
+	if len(rep.Added)+len(rep.Updated)+len(rep.Renamed) == 0 {
 		fmt.Printf("  inga ändringar – alla %d uttag är redan inlagda\n", rep.Plugs)
 	}
 	if *dryRun {

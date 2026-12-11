@@ -265,3 +265,66 @@ func TestGroupsIntegration(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestUpsertPlugFollowsAppName(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	up := func(p store.Plug) error { return s.UpsertPlug(ctx, p) }
+	names := func() []string {
+		ps, err := s.ListPlugs(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, p := range ps {
+			out = append(out, p.Name+"|"+p.AppName)
+		}
+		return out
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(up(store.Plug{Name: "Sovrum", DeviceID: "a", LocalKey: "k", IP: "10.0.0.1"}))
+	must(up(store.Plug{Name: "Kök", DeviceID: "b", LocalKey: "k", IP: "10.0.0.2"}))
+
+	must(up(store.Plug{Name: "Sovrum - Fönster", DeviceID: "a", LocalKey: "k"})) // renamed in the app
+	if got := names(); got[0] != "Sovrum - Fönster|Sovrum - Fönster" {
+		t.Fatalf("after app rename: %v", got)
+	}
+
+	id := 2
+	ps, _ := s.ListPlugs(ctx)
+	for _, p := range ps {
+		if p.DeviceID == "b" {
+			id = p.ID
+		}
+	}
+	n := "Mitt kök"
+	must(s.UpdatePlug(ctx, id, store.PlugUpdate{Name: &n})) // renamed via the API
+	must(up(store.Plug{Name: "Köket", DeviceID: "b", LocalKey: "k2"}))
+	if got := names(); got[1] != "Mitt kök|Köket" {
+		t.Fatalf("API name must be kept: %v", got)
+	}
+
+	// App name taken by another plug: the rest is saved, the name kept.
+	must(up(store.Plug{Name: "Hall", DeviceID: "c", LocalKey: "k", IP: "10.0.0.3"}))
+	err := up(store.Plug{Name: "Mitt kök", DeviceID: "c", LocalKey: "k3", IP: "10.0.0.4"})
+	if !errors.Is(err, store.ErrDuplicate) {
+		t.Fatalf("err = %v", err)
+	}
+	ps, _ = s.ListPlugs(ctx)
+	if c := ps[2]; c.Name != "Hall" || c.IP != "10.0.0.4" || c.LocalKey != "k3" {
+		t.Fatalf("plug c = %+v", c)
+	}
+
+	// Legacy row without app_name follows the app.
+	_, err = s.DB.ExecContext(ctx, "UPDATE plugs SET app_name = NULL WHERE device_id = 'c'")
+	must(err)
+	must(up(store.Plug{Name: "Hallen", DeviceID: "c", LocalKey: "k3"}))
+	if got := names(); got[2] != "Hallen|Hallen" {
+		t.Fatalf("legacy: %v", got)
+	}
+}

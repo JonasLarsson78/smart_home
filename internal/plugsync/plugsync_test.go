@@ -3,6 +3,7 @@ package plugsync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"testing"
 
@@ -21,6 +22,16 @@ func (s *fakeStore) ListPlugs(context.Context) ([]store.Plug, error) { return s.
 func (s *fakeStore) UpsertPlug(_ context.Context, p store.Plug) error {
 	for i, e := range s.plugs {
 		if e.DeviceID == p.DeviceID {
+			app := cmpOr(p.AppName, p.Name)
+			if e.AppName == "" || e.Name == e.AppName {
+				for _, o := range s.plugs {
+					if o.DeviceID != p.DeviceID && o.Name == p.Name {
+						return store.ErrDuplicate // (real store saves the rest first)
+					}
+				}
+				e.Name = p.Name
+			}
+			e.AppName = app
 			e.LocalKey = p.LocalKey
 			if p.IP != "" {
 				e.IP = p.IP
@@ -38,6 +49,7 @@ func (s *fakeStore) UpsertPlug(_ context.Context, p store.Plug) error {
 		}
 	}
 	p.ID = len(s.plugs) + 1
+	p.AppName = cmpOr(p.AppName, p.Name)
 	s.plugs = append(s.plugs, p)
 	return nil
 }
@@ -105,7 +117,7 @@ func TestSyncAddsNewPlugFromApp(t *testing.T) {
 func TestSyncFollowsNewIPAndNewKey(t *testing.T) {
 	// The plug got a new IP from the router, and was re-paired so its key changed too.
 	cloud := fakeCloud{{ID: "p", Name: "Kontor", LocalKey: "new-key", Category: "cz"}}
-	st := &fakeStore{plugs: []store.Plug{{ID: 1, Name: "Mitt namn", DeviceID: "p", LocalKey: "old-key", IP: "10.0.0.80", Version: "3.3"}}}
+	st := &fakeStore{plugs: []store.Plug{{ID: 1, Name: "Mitt namn", AppName: "Kontor", DeviceID: "p", LocalKey: "old-key", IP: "10.0.0.80", Version: "3.3"}}}
 	lan := map[string]dev{"p": {"10.0.0.81", "new-key", "3.3"}}
 
 	rep, err := newSyncer(cloud, st, lan).Sync(context.Background())
@@ -116,7 +128,66 @@ func TestSyncFollowsNewIPAndNewKey(t *testing.T) {
 		t.Fatalf("updated = %+v", rep.Updated)
 	}
 	if p := st.plugs[0]; p.IP != "10.0.0.81" || p.LocalKey != "new-key" || p.Name != "Mitt namn" {
-		t.Errorf("db = %+v (name must be kept)", p)
+		t.Errorf("db = %+v (name set via the API must be kept)", p)
+	}
+	if len(rep.Renamed) != 0 {
+		t.Errorf("renamed = %+v", rep.Renamed)
+	}
+}
+
+func TestSyncFollowsRenameInApp(t *testing.T) {
+	cloud := fakeCloud{
+		{ID: "a", Name: "Sovrum - Fönster", LocalKey: "ka", Category: "cz"},
+		{ID: "b", Name: "Hall", LocalKey: "kb", Category: "cz"},
+		{ID: "c", Name: "Kök", LocalKey: "kc", Category: "cz"},
+	}
+	st := &fakeStore{plugs: []store.Plug{
+		{ID: 1, Name: "Sovrum", AppName: "Sovrum", DeviceID: "a", LocalKey: "ka", IP: "10.0.0.1", Version: "3.3"},
+		{ID: 2, Name: "Gammalt", DeviceID: "b", LocalKey: "kb", IP: "10.0.0.2", Version: "3.3"},                    // from before app_name existed
+		{ID: 3, Name: "Mitt kök", AppName: "Köket", DeviceID: "c", LocalKey: "kc", IP: "10.0.0.3", Version: "3.3"}, // renamed via API
+	}}
+	lan := map[string]dev{"a": {"10.0.0.1", "ka", "3.3"}, "b": {"10.0.0.2", "kb", "3.3"}, "c": {"10.0.0.3", "kc", "3.3"}}
+
+	rep, err := newSyncer(cloud, st, lan).Sync(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Rename{{1, "Sovrum", "Sovrum - Fönster"}, {2, "Gammalt", "Hall"}}
+	if fmt.Sprint(rep.Renamed) != fmt.Sprint(want) || len(rep.Updated) != 0 {
+		t.Fatalf("renamed = %+v, updated = %+v", rep.Renamed, rep.Updated)
+	}
+	for i, name := range []string{"Sovrum - Fönster", "Hall", "Mitt kök"} {
+		if st.plugs[i].Name != name {
+			t.Errorf("plug %d = %q, want %q", i+1, st.plugs[i].Name, name)
+		}
+	}
+	if st.plugs[2].AppName != "Kök" {
+		t.Errorf("app name not tracked: %+v", st.plugs[2])
+	}
+
+	// A second sync changes nothing.
+	rep, _ = newSyncer(cloud, st, lan).Sync(context.Background())
+	if len(rep.Renamed)+len(rep.Updated)+len(rep.Added) != 0 {
+		t.Errorf("second sync = %+v", rep)
+	}
+}
+
+func TestSyncRenameToTakenNameKeepsOldName(t *testing.T) {
+	cloud := fakeCloud{
+		{ID: "a", Name: "Hall", LocalKey: "ka", Category: "cz"},
+		{ID: "b", Name: "Hall", LocalKey: "kb", Category: "cz"},
+	}
+	st := &fakeStore{plugs: []store.Plug{
+		{ID: 1, Name: "Hall", AppName: "Hall", DeviceID: "a", LocalKey: "ka", IP: "10.0.0.1", Version: "3.3"},
+		{ID: 2, Name: "Kök", AppName: "Kök", DeviceID: "b", LocalKey: "kb", IP: "10.0.0.2", Version: "3.3"},
+	}}
+	lan := map[string]dev{"a": {"10.0.0.1", "ka", "3.3"}, "b": {"10.0.0.2", "kb", "3.3"}}
+	rep, err := newSyncer(cloud, st, lan).Sync(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Renamed) != 0 || st.plugs[1].Name != "Kök" {
+		t.Errorf("renamed = %+v, plug 2 = %+v", rep.Renamed, st.plugs[1])
 	}
 }
 
@@ -153,4 +224,11 @@ func TestNetworksPreferKnownPlugs(t *testing.T) {
 	if !virtual("docker0") || !virtual("br-1a2b") || virtual("eth0") || virtual("wlp2s0") {
 		t.Error("virtual() misclassified an interface")
 	}
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

@@ -33,6 +33,7 @@ func isDuplicate(err error) bool {
 type Plug struct {
 	ID       int    `json:"id"`
 	Name     string `json:"name"`
+	AppName  string `json:"-"` // name in the Tuya app at the last sync ("" = unknown)
 	DeviceID string `json:"device_id"`
 	LocalKey string `json:"-"`
 	IP       string `json:"ip"`
@@ -40,7 +41,7 @@ type Plug struct {
 }
 
 func (s *Store) ListPlugs(ctx context.Context) ([]Plug, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT id, name, device_id, local_key, ip, version FROM plugs ORDER BY id")
+	rows, err := s.DB.QueryContext(ctx, "SELECT id, name, COALESCE(app_name, ''), device_id, local_key, ip, version FROM plugs ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +49,7 @@ func (s *Store) ListPlugs(ctx context.Context) ([]Plug, error) {
 	var out []Plug
 	for rows.Next() {
 		var p Plug
-		if err := rows.Scan(&p.ID, &p.Name, &p.DeviceID, &p.LocalKey, &p.IP, &p.Version); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.AppName, &p.DeviceID, &p.LocalKey, &p.IP, &p.Version); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -56,15 +57,23 @@ func (s *Store) ListPlugs(ctx context.Context) ([]Plug, error) {
 	return out, rows.Err()
 }
 
-// UpsertPlug inserts a plug, or updates the key/IP/version of the plug with the same
-// device_id. The name of an existing plug is kept (it may have been renamed via the API),
-// and empty IP/version never overwrite existing values. If p.ID > 0 it is used for new rows.
+// UpsertPlug inserts a plug, or updates the plug with the same device_id. p.AppName (or
+// p.Name if empty) is the name in the Tuya app, and p.Name the name to use: an existing plug takes it over as long as its name still equals the
+// previous app name (a name set via the API is kept). If the new name is taken by another
+// plug, everything else is still saved and ErrDuplicate is returned. Empty IP/version never
+// overwrite existing values. If p.ID > 0 it is used for new rows.
 func (s *Store) UpsertPlug(ctx context.Context, p Plug) error {
+	const set = `local_key = ?, ip = IF(? = '', ip, ?), version = IF(? = '', version, ?)`
+	args := []any{p.LocalKey, p.IP, p.IP, p.Version, p.Version, p.DeviceID}
 	res, err := s.DB.ExecContext(ctx, `UPDATE plugs SET
-		  local_key = ?,
-		  ip        = IF(? = '', ip, ?),
-		  version   = IF(? = '', version, ?)
-		WHERE device_id = ?`, p.LocalKey, p.IP, p.IP, p.Version, p.Version, p.DeviceID)
+		  name     = IF(app_name IS NULL OR name = app_name, ?, name),
+		  app_name = ?, `+set+` WHERE device_id = ?`, append([]any{p.Name, cmpOr(p.AppName, p.Name)}, args...)...)
+	if isDuplicate(err) {
+		_, err = s.DB.ExecContext(ctx, `UPDATE plugs SET `+set+` WHERE device_id = ?`, args...)
+		if err == nil {
+			return ErrDuplicate
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -84,8 +93,8 @@ func (s *Store) UpsertPlug(ctx context.Context, p Plug) error {
 	if p.ID > 0 {
 		id = p.ID
 	}
-	_, err = s.DB.ExecContext(ctx, "INSERT INTO plugs (id, name, device_id, local_key, ip, version) VALUES (?, ?, ?, ?, ?, ?)",
-		id, p.Name, p.DeviceID, p.LocalKey, p.IP, cmpOr(p.Version, "3.3"))
+	_, err = s.DB.ExecContext(ctx, "INSERT INTO plugs (id, name, app_name, device_id, local_key, ip, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		id, p.Name, cmpOr(p.AppName, p.Name), p.DeviceID, p.LocalKey, p.IP, cmpOr(p.Version, "3.3"))
 	if isDuplicate(err) {
 		return ErrDuplicate
 	}

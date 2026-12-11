@@ -57,8 +57,16 @@ type Report struct {
 	Plugs    int          `json:"plugs"`               // plugs in the Tuya account
 	Added    []store.Plug `json:"added,omitempty"`     // new in the database
 	Updated  []store.Plug `json:"updated,omitempty"`   // new IP address, version or key
+	Renamed  []Rename     `json:"renamed,omitempty"`   // plugs that took a new name from the app
 	NotFound []string     `json:"not_found,omitempty"` // names of plugs not found on the network
 	Skipped  []string     `json:"skipped,omitempty"`   // devices that aren't plugs
+}
+
+// Rename is a plug that was renamed in the Tuya app.
+type Rename struct {
+	ID   int    `json:"id"`
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 type located struct{ ip, version string }
@@ -120,26 +128,40 @@ func (s *Syncer) Sync(ctx context.Context) (Report, error) {
 		if !ok {
 			rep.NotFound = append(rep.NotFound, d.Name)
 		}
-		changed := !isKnown || p.LocalKey != d.LocalKey || (ok && (p.IP != loc.ip || p.Version != loc.version))
+		// The name follows the app unless it has been changed via the API.
+		followsApp := isKnown && (p.AppName == "" || p.Name == p.AppName)
+		rename := followsApp && p.Name != d.Name
+		moved := ok && (p.IP != loc.ip || p.Version != loc.version)
+		changed := !isKnown || p.LocalKey != d.LocalKey || moved || p.AppName != d.Name
 		if !changed {
 			continue
 		}
 		np := store.Plug{Name: d.Name, DeviceID: d.ID, LocalKey: d.LocalKey, IP: loc.ip, Version: loc.version}
 		if !s.DryRun {
 			err := s.Store.UpsertPlug(ctx, np)
-			if errors.Is(err, store.ErrDuplicate) { // another plug already has that name
-				np.Name = d.Name + " (" + d.ID[len(d.ID)-4:] + ")"
-				err = s.Store.UpsertPlug(ctx, np)
+			if errors.Is(err, store.ErrDuplicate) {
+				if isKnown { // the new app name is taken by another plug: keep the old name
+					err, rename = nil, false
+				} else {
+					np.Name, np.AppName = d.Name+" ("+d.ID[len(d.ID)-4:]+")", d.Name
+					err = s.Store.UpsertPlug(ctx, np)
+				}
 			}
 			if err != nil {
 				return rep, fmt.Errorf("kunde inte spara %s: %w", d.Name, err)
 			}
 		}
-		if isKnown {
-			np.ID, np.Name = p.ID, p.Name // the name in the database is kept
-			rep.Updated = append(rep.Updated, np)
-		} else {
+		if !isKnown {
 			rep.Added = append(rep.Added, np)
+			continue
+		}
+		np.ID, np.Name = p.ID, p.Name
+		if rename {
+			np.Name = d.Name
+			rep.Renamed = append(rep.Renamed, Rename{ID: p.ID, From: p.Name, To: d.Name})
+		}
+		if p.LocalKey != d.LocalKey || moved {
+			rep.Updated = append(rep.Updated, np)
 		}
 	}
 	return rep, nil
