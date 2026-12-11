@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jonas/go_api/internal/auth"
@@ -16,13 +17,16 @@ import (
 )
 
 type groupPlug struct {
-	ID   int    `json:"id"`
-	Name string `json:"name"`
+	ID    int    `json:"id"`
+	Name  string `json:"name"`
+	On    *bool  `json:"on,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 type groupResponse struct {
 	ID    int         `json:"id"`
 	Name  string      `json:"name"`
+	On    *bool       `json:"on,omitempty"` // GET /groups: true if any plug is on
 	Plugs []groupPlug `json:"plugs"`
 }
 
@@ -44,9 +48,51 @@ func (h Plugs) Groups(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	// Ask every plug that is in some group once, all at the same time.
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	type state struct {
+		on  *bool
+		err string
+	}
+	states := map[int]*state{}
+	for _, g := range groups {
+		for _, id := range g.PlugIDs {
+			states[id] = &state{}
+		}
+	}
+	var wg sync.WaitGroup
+	for id, st := range states {
+		p, err := h.Registry.ByID(id)
+		if err != nil {
+			st.err = "uttaget kan inte användas än – kontrollera ip och version"
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s, err := p.Status(ctx)
+			if err != nil {
+				st.err = "svarar inte"
+				return
+			}
+			st.on = &s.On
+		}()
+	}
+	wg.Wait()
+
 	out := make([]groupResponse, len(groups))
 	for i, g := range groups {
 		out[i] = toGroupResponse(g, names)
+		for j := range out[i].Plugs {
+			gp := &out[i].Plugs[j]
+			st := states[gp.ID]
+			gp.On, gp.Error = st.on, st.err
+			if st.on != nil {
+				anyOn := *st.on || (out[i].On != nil && *out[i].On)
+				out[i].On = &anyOn
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

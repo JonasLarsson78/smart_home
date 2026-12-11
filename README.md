@@ -130,7 +130,7 @@ Alla utom `/healthz` kräver `Authorization: Bearer <api-nyckel>`. `{id}` är ut
 | GET    | `/plugs/{id}/timers`          | Väntande timers                                       |
 | POST   | `/plugs/{id}/timers`          | `{"action":"off","in_minutes":120}` eller `{"action":"off","at":"2026-12-11T07:00"}` |
 | DELETE | `/timers/{tid}`               | Ta bort timer                                         |
-| GET    | `/groups`                     | Lista grupper med uttag                               |
+| GET    | `/groups`                     | Lista grupper med läge – gruppen är på om något uttag är på |
 | POST   | `/groups`                     | `{"name":"Kontor","plugs":[1,"Taklampa"]}`            |
 | GET    | `/groups/{gid}`               | Gruppen med läget för varje uttag                     |
 | PATCH  | `/groups/{gid}`               | `{"name":"..."}` och/eller `{"plugs":[...]}` (ersätter) |
