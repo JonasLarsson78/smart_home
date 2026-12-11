@@ -719,10 +719,10 @@
                 "groups"
               ]
             },
-            "description": "Uttag anges med nummer eller namn.",
+            "description": "Uttag anges med nummer eller namn. icon är valfri: en emoji eller ett ikonnamn (högst 64 tecken).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Kontor\",\n  \"plugs\": [\n    1,\n    \"Taklampa\"\n  ]\n}",
+              "raw": "{\n  \"name\": \"Kontor\",\n  \"icon\": \"🖥️\",\n  \"plugs\": [\n    1,\n    \"Taklampa\"\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -769,10 +769,10 @@
                 "{{groupId}}"
               ]
             },
-            "description": "name och/eller plugs (ersätter listan).",
+            "description": "name, icon (\"\" tar bort ikonen) och/eller plugs (ersätter listan). Utelämnade fält ändras inte.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Kontoret\",\n  \"plugs\": [\n    1\n  ]\n}",
+              "raw": "{\n  \"name\": \"Kontoret\",\n  \"icon\": \"briefcase\",\n  \"plugs\": [\n    1\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"

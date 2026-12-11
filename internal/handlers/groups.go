@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jonas/go_api/internal/auth"
 	"github.com/jonas/go_api/internal/control"
@@ -26,14 +28,30 @@ type groupPlug struct {
 type groupResponse struct {
 	ID    int         `json:"id"`
 	Name  string      `json:"name"`
+	Icon  *string     `json:"icon"`
 	On    *bool       `json:"on,omitempty"` // GET /groups: true if any plug is on
 	Plugs []groupPlug `json:"plugs"`
 }
 
 // groupRequest: plugs may be given as numbers (1) or names ("Kontor - Fönster").
+// icon is an emoji or an icon name for the app ("" removes it in PATCH).
 type groupRequest struct {
 	Name  *string `json:"name"`
+	Icon  *string `json:"icon"`
 	Plugs []any   `json:"plugs"`
+}
+
+// validIcon accepts up to 64 characters without control characters (an emoji or an icon name).
+func validIcon(w http.ResponseWriter, s *string) (*string, bool) {
+	if s == nil {
+		return nil, true
+	}
+	v := strings.TrimSpace(*s)
+	if utf8.RuneCountInString(v) > 64 || strings.IndexFunc(v, unicode.IsControl) >= 0 {
+		writeError(w, http.StatusBadRequest, errors.New("icon får vara högst 64 tecken (en emoji eller ett ikonnamn)"))
+		return nil, false
+	}
+	return &v, true
 }
 
 // Groups handles GET /groups.
@@ -110,10 +128,10 @@ func (h Plugs) GetGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	writeJSON(w, http.StatusOK, map[string]any{"id": g.ID, "name": g.Name, "plugs": h.Control.Statuses(ctx, members)})
+	writeJSON(w, http.StatusOK, map[string]any{"id": g.ID, "name": g.Name, "icon": g.Icon, "plugs": h.Control.Statuses(ctx, members)})
 }
 
-// CreateGroup handles POST /groups {"name":"Kontor","plugs":[1,2]}.
+// CreateGroup handles POST /groups {"name":"Kontor","icon":"🖥️","plugs":[1,2]}.
 func (h Plugs) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	var req groupRequest
 	if !decode(w, r, &req) {
@@ -127,11 +145,15 @@ func (h Plugs) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	icon, ok := validIcon(w, req.Icon)
+	if !ok {
+		return
+	}
 	ids, ok := h.resolvePlugs(w, r, req.Plugs)
 	if !ok {
 		return
 	}
-	id, err := h.Store.CreateGroup(r.Context(), name, ids)
+	id, err := h.Store.CreateGroup(r.Context(), name, icon, ids)
 	if errors.Is(err, store.ErrDuplicate) {
 		writeError(w, http.StatusConflict, errors.New("det finns redan en grupp med det namnet"))
 		return
@@ -143,7 +165,8 @@ func (h Plugs) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	h.writeGroup(w, r, strconv.Itoa(id), http.StatusCreated)
 }
 
-// UpdateGroup handles PATCH /groups/{gid} {"name":"...","plugs":[...]} – plugs replaces the members.
+// UpdateGroup handles PATCH /groups/{gid} {"name":"...","icon":"...","plugs":[...]} – plugs
+// replaces the members, icon "" removes the icon.
 func (h Plugs) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 	g, ok := h.group(w, r)
 	if !ok {
@@ -160,13 +183,16 @@ func (h Plugs) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Name = &name
 	}
+	if req.Icon, ok = validIcon(w, req.Icon); !ok {
+		return
+	}
 	var ids []int
 	if req.Plugs != nil {
 		if ids, ok = h.resolvePlugs(w, r, req.Plugs); !ok {
 			return
 		}
 	}
-	err := h.Store.UpdateGroup(r.Context(), g.ID, req.Name, ids)
+	err := h.Store.UpdateGroup(r.Context(), g.ID, store.GroupUpdate{Name: req.Name, Icon: req.Icon, PlugIDs: ids})
 	if errors.Is(err, store.ErrDuplicate) {
 		writeError(w, http.StatusConflict, errors.New("det finns redan en grupp med det namnet"))
 		return
@@ -283,7 +309,7 @@ func (h Plugs) writeGroup(w http.ResponseWriter, r *http.Request, idOrName strin
 }
 
 func toGroupResponse(g store.Group, names map[int]string) groupResponse {
-	resp := groupResponse{ID: g.ID, Name: g.Name, Plugs: []groupPlug{}}
+	resp := groupResponse{ID: g.ID, Name: g.Name, Icon: g.Icon, Plugs: []groupPlug{}}
 	for _, id := range g.PlugIDs {
 		resp.Plugs = append(resp.Plugs, groupPlug{ID: id, Name: names[id]})
 	}
