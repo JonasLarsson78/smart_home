@@ -2,22 +2,45 @@ package server
 
 import (
 	"crypto/tls"
+	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jonas/go_api/internal/auth"
 	"github.com/jonas/go_api/internal/handlers"
 )
 
+// Prefix is where all API routes live, e.g. GET /api/v1/plugs.
+const Prefix = "/api/v1"
+
 // New returns an *http.Server with all routes registered.
 func New(addr string, logger *log.Logger, keys auth.KeyStore, p handlers.Plugs) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           logRequests(logger, Routes(keys, p)),
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
+		ErrorLog:          logger, // same format for net/http errors (e.g. TLS handshake)
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+}
+
+// Routes registers every route. All API routes are under Prefix and require
+// "Authorization: Bearer <api key>"; only /healthz (for Docker/monitoring) is outside.
+func Routes(keys auth.KeyStore, p handlers.Plugs) http.Handler {
 	requireKey := auth.APIKeyAuth(keys)
 	mux := http.NewServeMux()
-	// Everything except /healthz requires "Authorization: Bearer <api key>".
-	route := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, requireKey(h)) }
+	route := func(pattern string, h http.HandlerFunc) {
+		method, path, _ := strings.Cut(pattern, " ")
+		mux.Handle(method+" "+Prefix+path, requireKey(h))
+	}
 
 	mux.HandleFunc("GET /healthz", handlers.Health)
+	mux.HandleFunc("/", notFound)
 	route("GET /hello", handlers.Hello)
 
 	route("GET /plugs", p.List)
@@ -61,14 +84,17 @@ func New(addr string, logger *log.Logger, keys auth.KeyStore, p handlers.Plugs) 
 	route("POST /plugs/{id}/timers", p.CreateTimer)
 	route("DELETE /timers/{tid}", p.DeleteTimer)
 
-	return &http.Server{
-		Addr:              addr,
-		Handler:           logRequests(logger, mux),
-		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
-		ErrorLog:          logger, // same format for net/http errors (e.g. TLS handshake)
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
+	return mux
+}
+
+// notFound answers unknown paths with JSON, and points old paths (before /api/v1) to the
+// new ones.
+func notFound(w http.ResponseWriter, r *http.Request) {
+	msg := "finns inte"
+	if !strings.HasPrefix(r.URL.Path, Prefix+"/") {
+		msg = "finns inte – alla routes ligger under " + Prefix + ", t.ex. " + Prefix + r.URL.Path
 	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusNotFound)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }

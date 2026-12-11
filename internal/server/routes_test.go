@@ -1,0 +1,50 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/jonas/go_api/internal/auth"
+	"github.com/jonas/go_api/internal/handlers"
+)
+
+type noKeys struct{}
+
+func (noKeys) LookupByHash(context.Context, string) (auth.Client, bool) {
+	return auth.Client{ID: "1", Name: "test"}, true
+}
+
+func TestRoutesUnderPrefix(t *testing.T) {
+	h := Routes(noKeys{}, handlers.Plugs{})
+	call := func(path string, key bool) (int, string) {
+		req := httptest.NewRequest("GET", path, nil)
+		if key {
+			req.Header.Set("Authorization", "Bearer sk_test")
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+
+	if code, body := call("/api/v1/hello?name=Test", true); code != 200 || !strings.Contains(body, "Hello, Test!") {
+		t.Fatalf("/api/v1/hello: %d %s", code, body)
+	}
+	if code, _ := call("/healthz", false); code != 200 {
+		t.Fatalf("/healthz: %d", code)
+	}
+
+	// Old path: 404 that points to the new one.
+	code, body := call("/hello", true)
+	var e map[string]string
+	_ = json.Unmarshal([]byte(body), &e)
+	if code != http.StatusNotFound || !strings.Contains(e["error"], "/api/v1/hello") {
+		t.Fatalf("/hello: %d %s", code, body)
+	}
+	if code, body := call("/api/v1/finnsinte", true); code != 404 || strings.Contains(body, "ligger under") {
+		t.Fatalf("unknown under prefix: %d %s", code, body)
+	}
+}

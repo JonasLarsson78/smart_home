@@ -158,7 +158,7 @@ func main() {
 		fatal("Kunde inte starta servern på port %s: %v", cfg.Port, err)
 	}
 	logger.Printf(" %s %s", color.Green(color.Bold("Go API startat på")),
-		color.Cyan(fmt.Sprintf("%s://localhost:%s", scheme, cfg.Port)))
+		color.Cyan(fmt.Sprintf("%s://localhost:%s%s", scheme, cfg.Port, server.Prefix)))
 
 	runner.Start(ctx)
 

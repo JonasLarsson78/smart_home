@@ -34,7 +34,7 @@ make certs                     # självsignerat certifikat för localhost (en g�
 make apikey NAME=min-klient    # skapar nyckel – kopiera den, den visas bara en gång
 make up                        # bygger och startar på https://localhost:8081
 
-curl --cacert certs/cert.pem -H "Authorization: Bearer sk_..." https://localhost:8081/hello
+curl --cacert certs/cert.pem -H "Authorization: Bearer sk_..." https://localhost:8081/api/v1/hello
 ```
 
 Efter kodändringar: `make up` (eller `docker compose up --build -d`). Stoppa: `make down`.
@@ -81,8 +81,8 @@ Lägg till uttaget i Smart Life-/Tuya-appen – sedan dyker det upp i API:t av s
 Själva styrningen går alltid lokalt – molnet används bara för att hitta uttag och deras nycklar.
 
 ```sh
-curl -k -H "Authorization: Bearer sk_..." https://localhost:8081/plugs
-curl -k -H "Authorization: Bearer sk_..." -X POST https://localhost:8081/plugs/1/toggle
+curl -k -H "Authorization: Bearer sk_..." https://localhost:8081/api/v1/plugs
+curl -k -H "Authorization: Bearer sk_..." -X POST https://localhost:8081/api/v1/plugs/1/toggle
 ```
 
 ## Sensorer (termometrar)
@@ -93,7 +93,7 @@ värden läses från **Tuya-molnet** var `SENSOR_INTERVAL` (5m) – ett anrop f�
 i `sensor_readings`. Det kräver internet och att Tuya-projektet är aktivt.
 
 ```sh
-curl -k -H "Authorization: Bearer sk_..." https://localhost:8081/sensors
+curl -k -H "Authorization: Bearer sk_..." https://localhost:8081/api/v1/sensors
 # [{"id":1,"name":"Vardagsrum - Termometer","online":true,"temperature_c":23.4,"humidity_pct":27,"battery":"high","time":"..."}]
 ```
 
@@ -128,11 +128,14 @@ docker stop mysql-test
 
 ## Routes
 
-Alla utom `/healthz` kräver `Authorization: Bearer <api-nyckel>`. `{id}` är uttagets nummer eller namn.
+Alla routes ligger under **`/api/v1`** – sökvägarna nedan är relativa till det, t.ex. `GET /api/v1/plugs`.
+Undantaget är `/healthz`, som ligger direkt på roten. Alla utom `/healthz` kräver `Authorization: Bearer <api-nyckel>`.
+`{id}` är uttagets nummer eller namn. Gamla sökvägar utan `/api/v1` ger 404 med en hänvisning till den nya.
 
 | Metod  | Path                          | Beskrivning                                           |
 |--------|-------------------------------|-------------------------------------------------------|
-| GET    | `/healthz`                    | Health check (öppen)                                  |
+| GET    | `/healthz`                    | Health check (öppen, **utan** `/api/v1`)              |
+| GET    | `/hello?name=...`             | Testa att nyckeln fungerar                            |
 | GET    | `/plugs`                      | Lista uttag med läge (på/av, watt) – frågar alla samtidigt |
 | POST   | `/plugs/sync`                 | Hämta nya/flyttade uttag från Tuya-appen nu           |
 | GET    | `/plugs/{id}`                 | Status: på/av (+ watt/volt/mA om uttaget mäter)       |
