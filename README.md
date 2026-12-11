@@ -204,9 +204,9 @@ collectionen exporteras – och stäng av *SSL certificate verification* (själv
 | GET    | `/sensors/{sid}/history`      | Värden över tid, `?hours=24` (max 2160)               |
 | GET    | `/sensors/{sid}/stats`        | Lägsta/högsta/medel per dag, `?days=7` (max 365)      |
 | GET    | `/groups`                     | Lista grupper med läge – gruppen är på om något uttag är på |
-| POST   | `/groups`                     | `{"name":"Kontor","icon":"🖥️","plugs":[1,"Taklampa"]}` |
+| POST   | `/groups`                     | `{"name":"Kontor","icon":"🖥️","icon_color":"#f59e0b","plugs":[1,"Taklampa"]}` |
 | GET    | `/groups/{gid}`               | Gruppen med läget för varje uttag                     |
-| PATCH  | `/groups/{gid}`               | `{"name":"..."}`, `{"icon":"..."}` (`""` tar bort) och/eller `{"plugs":[...]}` (ersätter) |
+| PATCH  | `/groups/{gid}`               | `{"name":"..."}`, `{"icon":"..."}`, `{"icon_color":"#0af"}` (`""` tar bort) och/eller `{"plugs":[...]}` (ersätter) |
 | DELETE | `/groups/{gid}`               | Ta bort gruppen (uttagen påverkas inte)               |
 | POST   | `/groups/{gid}/on` `/off` `/toggle` | Styr alla uttag i gruppen samtidigt             |
 | GET    | `/groups/{gid}/history`       | Händelser som gjorts via gruppen                      |
@@ -216,7 +216,9 @@ collectionen exporteras – och stäng av *SSL certificate verification* (själv
 | POST   | `/groups/{gid}/timers`        | `{"action":"off","in_minutes":120}`                   |
 
 `{gid}` är gruppens nummer eller namn. `icon` är fri text (högst 64 tecken): en emoji (`"🛋️"`) eller
-namnet på en ikon i appens ikonbibliotek (t.ex. `"sofa"` i Lucide) – appen bestämmer hur den visas. Toggle på en grupp släcker allt om något är tänt, annars tänds allt.
+namnet på en ikon i appens ikonbibliotek (t.ex. `"sofa"` i Lucide) – appen bestämmer hur den visas.
+`icon_color` är en hexfärg: `#rgb`, `#rrggbb` eller `#rrggbbaa` (sparas med små bokstäver).
+Toggle på en grupp släcker allt om något är tänt, annars tänds allt.
 Scheman och timers för grupper ändras/tas bort via `/schedules/{sid}` och `/timers/{tid}`, precis som för uttag,
 och följer gruppens aktuella uttag. Tas gruppen bort försvinner även dess scheman och timers.
 

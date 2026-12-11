@@ -179,23 +179,23 @@ func TestGroupsIntegration(t *testing.T) {
 		}
 	}
 
-	id, err := s.CreateGroup(ctx, "Kontor", ptr("🖥️"), []int{1, 2, 2}) // duplicate member is ignored
+	id, err := s.CreateGroup(ctx, "Kontor", ptr("🖥️"), ptr("#f59e0b"), []int{1, 2, 2}) // duplicate member is ignored
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateGroup(ctx, "Kontor", nil, nil); !errors.Is(err, store.ErrDuplicate) {
+	if _, err := s.CreateGroup(ctx, "Kontor", nil, nil, nil); !errors.Is(err, store.ErrDuplicate) {
 		t.Fatalf("duplicate group name: %v", err)
 	}
-	if _, err := s.CreateGroup(ctx, "Trasig", nil, []int{99}); err == nil {
+	if _, err := s.CreateGroup(ctx, "Trasig", nil, nil, []int{99}); err == nil {
 		t.Fatal("unknown plug accepted")
 	}
 	if gs, _ := s.ListGroups(ctx); len(gs) != 1 { // the failed create must be rolled back
 		t.Fatalf("groups after failed create = %+v", gs)
 	}
-	s.CreateGroup(ctx, "Tom", nil, nil)
+	s.CreateGroup(ctx, "Tom", nil, nil, nil)
 
 	g, err := s.GetGroup(ctx, "Kontor")
-	if err != nil || g.ID != id || len(g.PlugIDs) != 2 || g.Icon == nil || *g.Icon != "🖥️" {
+	if err != nil || g.ID != id || len(g.PlugIDs) != 2 || g.Icon == nil || *g.Icon != "🖥️" || g.IconColor == nil || *g.IconColor != "#f59e0b" {
 		t.Fatalf("GetGroup = %+v, %v", g, err)
 	}
 	newName := "Arbetsrum"
@@ -209,14 +209,20 @@ func TestGroupsIntegration(t *testing.T) {
 	if err := s.UpdateGroup(ctx, id, store.GroupUpdate{Icon: ptr("briefcase")}); err != nil {
 		t.Fatal(err)
 	}
-	if g, _ = s.GetGroup(ctx, strconv.Itoa(id)); *g.Icon != "briefcase" || len(g.PlugIDs) != 2 {
+	if g, _ = s.GetGroup(ctx, strconv.Itoa(id)); *g.Icon != "briefcase" || len(g.PlugIDs) != 2 || *g.IconColor != "#f59e0b" {
 		t.Fatalf("after icon change = %+v", g)
 	}
 	if err := s.UpdateGroup(ctx, id, store.GroupUpdate{Icon: ptr("")}); err != nil {
 		t.Fatal(err)
 	}
-	if g, _ = s.GetGroup(ctx, strconv.Itoa(id)); g.Icon != nil {
-		t.Fatalf("icon not removed: %+v", g)
+	if g, _ = s.GetGroup(ctx, strconv.Itoa(id)); g.Icon != nil || g.IconColor == nil {
+		t.Fatalf("icon not removed (or colour lost): %+v", g)
+	}
+	if err := s.UpdateGroup(ctx, id, store.GroupUpdate{IconColor: ptr("")}); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ = s.GetGroup(ctx, strconv.Itoa(id)); g.IconColor != nil {
+		t.Fatalf("colour not removed: %+v", g)
 	}
 	if err := s.UpdateGroup(ctx, 999, store.GroupUpdate{Name: &newName}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("update missing group: %v", err)

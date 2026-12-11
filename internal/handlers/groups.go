@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,19 +27,36 @@ type groupPlug struct {
 }
 
 type groupResponse struct {
-	ID    int         `json:"id"`
-	Name  string      `json:"name"`
-	Icon  *string     `json:"icon"`
-	On    *bool       `json:"on,omitempty"` // GET /groups: true if any plug is on
-	Plugs []groupPlug `json:"plugs"`
+	ID        int         `json:"id"`
+	Name      string      `json:"name"`
+	Icon      *string     `json:"icon"`
+	IconColor *string     `json:"icon_color"`
+	On        *bool       `json:"on,omitempty"` // GET /groups: true if any plug is on
+	Plugs     []groupPlug `json:"plugs"`
 }
 
 // groupRequest: plugs may be given as numbers (1) or names ("Kontor - Fönster").
 // icon is an emoji or an icon name for the app ("" removes it in PATCH).
 type groupRequest struct {
-	Name  *string `json:"name"`
-	Icon  *string `json:"icon"`
-	Plugs []any   `json:"plugs"`
+	Name      *string `json:"name"`
+	Icon      *string `json:"icon"`
+	IconColor *string `json:"icon_color"` // "#f59e0b" or "#fa0"; "" removes it in PATCH
+	Plugs     []any   `json:"plugs"`
+}
+
+var hexColor = regexp.MustCompile(`^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$`)
+
+// validColor accepts a hex colour (#rgb, #rrggbb or #rrggbbaa), stored in lower case.
+func validColor(w http.ResponseWriter, s *string) (*string, bool) {
+	if s == nil {
+		return nil, true
+	}
+	v := strings.ToLower(strings.TrimSpace(*s))
+	if v != "" && !hexColor.MatchString(v) {
+		writeError(w, http.StatusBadRequest, errors.New(`icon_color måste vara en hexfärg, t.ex. "#f59e0b"`))
+		return nil, false
+	}
+	return &v, true
 }
 
 // validIcon accepts up to 64 characters without control characters (an emoji or an icon name).
@@ -128,10 +146,10 @@ func (h Plugs) GetGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	writeJSON(w, http.StatusOK, map[string]any{"id": g.ID, "name": g.Name, "icon": g.Icon, "plugs": h.Control.Statuses(ctx, members)})
+	writeJSON(w, http.StatusOK, map[string]any{"id": g.ID, "name": g.Name, "icon": g.Icon, "icon_color": g.IconColor, "plugs": h.Control.Statuses(ctx, members)})
 }
 
-// CreateGroup handles POST /groups {"name":"Kontor","icon":"🖥️","plugs":[1,2]}.
+// CreateGroup handles POST /groups {"name":"Kontor","icon":"🖥️","icon_color":"#f59e0b","plugs":[1,2]}.
 func (h Plugs) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	var req groupRequest
 	if !decode(w, r, &req) {
@@ -149,11 +167,15 @@ func (h Plugs) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	color, ok := validColor(w, req.IconColor)
+	if !ok {
+		return
+	}
 	ids, ok := h.resolvePlugs(w, r, req.Plugs)
 	if !ok {
 		return
 	}
-	id, err := h.Store.CreateGroup(r.Context(), name, icon, ids)
+	id, err := h.Store.CreateGroup(r.Context(), name, icon, color, ids)
 	if errors.Is(err, store.ErrDuplicate) {
 		writeError(w, http.StatusConflict, errors.New("det finns redan en grupp med det namnet"))
 		return
@@ -186,13 +208,16 @@ func (h Plugs) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 	if req.Icon, ok = validIcon(w, req.Icon); !ok {
 		return
 	}
+	if req.IconColor, ok = validColor(w, req.IconColor); !ok {
+		return
+	}
 	var ids []int
 	if req.Plugs != nil {
 		if ids, ok = h.resolvePlugs(w, r, req.Plugs); !ok {
 			return
 		}
 	}
-	err := h.Store.UpdateGroup(r.Context(), g.ID, store.GroupUpdate{Name: req.Name, Icon: req.Icon, PlugIDs: ids})
+	err := h.Store.UpdateGroup(r.Context(), g.ID, store.GroupUpdate{Name: req.Name, Icon: req.Icon, IconColor: req.IconColor, PlugIDs: ids})
 	if errors.Is(err, store.ErrDuplicate) {
 		writeError(w, http.StatusConflict, errors.New("det finns redan en grupp med det namnet"))
 		return
@@ -309,7 +334,7 @@ func (h Plugs) writeGroup(w http.ResponseWriter, r *http.Request, idOrName strin
 }
 
 func toGroupResponse(g store.Group, names map[int]string) groupResponse {
-	resp := groupResponse{ID: g.ID, Name: g.Name, Icon: g.Icon, Plugs: []groupPlug{}}
+	resp := groupResponse{ID: g.ID, Name: g.Name, Icon: g.Icon, IconColor: g.IconColor, Plugs: []groupPlug{}}
 	for _, id := range g.PlugIDs {
 		resp.Plugs = append(resp.Plugs, groupPlug{ID: id, Name: names[id]})
 	}
