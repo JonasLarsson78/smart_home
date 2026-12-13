@@ -19,7 +19,7 @@ func (noKeys) LookupByHash(context.Context, string) (auth.Client, bool) {
 }
 
 func TestRoutesUnderPrefix(t *testing.T) {
-	h := Routes(noKeys{}, handlers.Plugs{}, handlers.Auth{})
+	h := Routes(noKeys{}, handlers.Plugs{}, handlers.Auth{}, nil)
 	call := func(path string, key bool) (int, string) {
 		req := httptest.NewRequest("GET", path, nil)
 		if key {
@@ -46,5 +46,27 @@ func TestRoutesUnderPrefix(t *testing.T) {
 	}
 	if code, body := call("/api/v1/finnsinte", true); code != 404 || strings.Contains(body, "ligger under") {
 		t.Fatalf("unknown under prefix: %d %s", code, body)
+	}
+}
+
+// noAuthKeys rejects every key, to show /alexa doesn't depend on the API key.
+type noAuthKeys struct{}
+
+func (noAuthKeys) LookupByHash(context.Context, string) (auth.Client, bool) {
+	return auth.Client{}, false
+}
+
+func TestAlexaRoute(t *testing.T) {
+	alexa := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(299) })
+	post := func(h http.Handler, path string) int {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("POST", path, strings.NewReader("{}")))
+		return rec.Code
+	}
+	if code := post(Routes(noAuthKeys{}, handlers.Plugs{}, handlers.Auth{}, alexa), "/alexa"); code != 299 {
+		t.Fatalf("POST /alexa without API key: %d, want the Alexa handler", code)
+	}
+	if code := post(Routes(noAuthKeys{}, handlers.Plugs{}, handlers.Auth{}, nil), "/alexa"); code != http.StatusNotFound {
+		t.Fatalf("POST /alexa when Alexa is off: %d, want 404", code)
 	}
 }

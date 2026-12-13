@@ -21,6 +21,7 @@ internal/store/       # alla SQL-frågor
 internal/control/     # kör åtgärder på uttag och loggar dem som händelser
 internal/jobs/        # bakgrund: scheman, timers, statusinsamling, sensoravläsning
 internal/auth/        # API-nyckel-middleware (bara hashar av nycklarna sparas)
+internal/alexa/       # Alexa-skill: modeller, Amazons signaturkontroll, intents
 internal/config/      # konfiguration via env-variabler
 internal/server/      # routes + request-loggning
 internal/handlers/    # HTTP-handlers
@@ -168,7 +169,7 @@ docker stop mysql-test
 ## Routes
 
 Alla routes ligger under **`/api/v1`** – sökvägarna nedan är relativa till det, t.ex. `GET /api/v1/plugs`.
-Undantaget är `/healthz`, som ligger direkt på roten. Alla utom `/healthz` och `/auth/login` kräver
+Undantagen är `/healthz` och `POST /alexa`, som ligger direkt på roten. Alla utom `/healthz`, `/alexa` och `/auth/login` kräver
 `Authorization: Bearer <api-nyckel eller inloggningstoken>`.
 `{id}` är uttagets nummer eller namn. Gamla sökvägar utan `/api/v1` ger 404 med en hänvisning till den nya.
 
@@ -229,6 +230,36 @@ med valfri `"offset_minutes"` (−180 till 180; −30 = 30 min före). Tiderna r
 i `.env` – ingen extern tjänst. Dagar utan soluppgång/solnedgång (midnattssol, polarnatt) hoppas över.
 Alla scheman visar `next_run`.
 
+## Alexa
+
+`POST /alexa` är endpointen för en egen Alexa-skill (Custom model, "Provision your own"). Den ligger
+utanför `/api/v1` och kräver ingen API-nyckel – Alexa kan inte skicka en. I stället kontrolleras
+varje anrop enligt Amazons krav: certifikatadressen (`SignatureCertChainUrl`), certifikatkedjan
+(giltighet, SAN `echo-api.amazon.com`, betrodd rot), signaturen (`Signature-256`) mot den råa bodyn,
+att tidsstämpeln är högst 150 s gammal och att skill-id:t stämmer med `ALEXA_SKILL_ID`.
+
+| Alexa skickar | Svar |
+|---|---|
+| LaunchRequest | "Jonas home is ready. Ask me if your server is online." |
+| `GetServerStatusIntent` | "Your server is online" / "Your server is not responding" (pingar databasen) |
+| `AMAZON.HelpIntent` | kort hjälptext |
+| `AMAZON.StopIntent` / `AMAZON.CancelIntent` | "Goodbye", avslutar |
+| annan intent | "Sorry, I can't do that yet" |
+| SessionEndedRequest | tomt svar |
+
+Ny intent: lägg till en `case` i `internal/alexa/skill.go` och ett fält för tjänsten den behöver.
+`GetServerStatusIntent` måste också finnas i skillens interaktionsmodell i Alexa-konsolen.
+
+**Testa lokalt:** sätt `ALEXA_SKIP_VERIFY=true` (bara lokalt – varnar i loggen), byt
+`DITT-SKILL-ID` i `examples/alexa-server-status.json` och kör:
+
+```sh
+curl -k -X POST -H "Content-Type: application/json" \
+  --data @examples/alexa-server-status.json https://localhost:8081/alexa
+```
+
+Alexa kräver ett giltigt certifikat, så endpointen måste nås via t.ex. Cloudflare Tunnel.
+
 ## Konfiguration
 
 | Variabel        | Default            | Beskrivning                                   |
@@ -247,6 +278,8 @@ Alla scheman visar `next_run`.
 | `SENSOR_INTERVAL` | `5m`             | hur ofta sensorer läses från Tuya-molnet (`0` = av) |
 | `SENSOR_RETENTION_DAYS` | `365`      | hur länge sensorvärden sparas                 |
 | `CORS_ORIGINS`  | –                  | frontend-appens adresser, t.ex. `http://localhost:5173,https://min-app.vercel.app` |
+| `ALEXA_SKILL_ID` | –                 | aktiverar `POST /alexa` för Alexa-skillen        |
+| `ALEXA_SKIP_VERIFY` | `false`        | hoppar över Amazons signaturkontroll – **bara** för lokal test med curl |
 
 `.env` läses automatiskt (både lokalt och av docker compose). Den checkas inte in.
 

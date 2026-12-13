@@ -65,6 +65,10 @@
       "key": "timerId",
       "value": "1",
       "description": "Timerns id (från listan över timers)"
+    },
+    {
+      "key": "alexaSkillId",
+      "value": "amzn1.ask.skill.DITT-SKILL-ID"
     }
   ],
   "item": [
@@ -1108,6 +1112,45 @@
               ]
             },
             "description": "Lägsta/högsta/medel per dag."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Alexa",
+      "item": [
+        {
+          "name": "Alexa – serverstatus (lokalt test)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{host}}/alexa",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "alexa"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": \"1.0\",\n  \"session\": {\n    \"new\": true,\n    \"sessionId\": \"amzn1.echo-api.session.test\",\n    \"application\": { \"applicationId\": \"{{alexaSkillId}}\" }\n  },\n  \"context\": {\n    \"System\": {\n      \"application\": { \"applicationId\": \"{{alexaSkillId}}\" }\n    }\n  },\n  \"request\": {\n    \"type\": \"IntentRequest\",\n    \"requestId\": \"amzn1.echo-api.request.test\",\n    \"timestamp\": \"2026-12-13T10:00:00Z\",\n    \"locale\": \"en-US\",\n    \"intent\": { \"name\": \"GetServerStatusIntent\" }\n  }\n}\n",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Kräver ALEXA_SKILL_ID och, eftersom Postman inte kan signera som Amazon, ALEXA_SKIP_VERIFY=true. Bara lokalt."
           }
         }
       ]

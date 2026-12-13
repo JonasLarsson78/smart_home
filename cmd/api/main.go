@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"github.com/jonas/go_api/internal/alexa"
 	"github.com/jonas/go_api/internal/auth"
 	"log"
 	"net"
@@ -134,12 +135,27 @@ func main() {
 		warn("Inga uttag i databasen än – lägg till dem i Tuya-/Smart Life-appen, så hämtas de automatiskt")
 	}
 
+	var alexaHandler http.Handler
+	if cfg.AlexaSkillID != "" {
+		alexaHandler = handlers.Alexa{
+			Verifier: &alexa.Verifier{SkillID: cfg.AlexaSkillID, SkipSignature: cfg.AlexaSkipVerify},
+			Skill: alexa.Skill{Status: alexa.StatusFunc(func(ctx context.Context) error {
+				return database.PingContext(ctx) // "online" = the API answers and reaches its database
+			})},
+			Log: logger,
+		}
+		logger.Printf(" Alexa-skill aktiv på POST /alexa")
+		if cfg.AlexaSkipVerify {
+			warn("VARNING: ALEXA_SKIP_VERIFY=true – Amazons signatur kontrolleras inte. Bara för lokal testning, stäng av innan /alexa nås utifrån!")
+		}
+	}
+
 	srv := server.New(":"+cfg.Port, logger, store.Tokens{Store: st}, handlers.Plugs{
 		Registry: registry, Control: controller, Store: st, Reload: runner.ReloadPlugs,
 		Loc: time.Local, PollInterval: cfg.PollInterval, Place: cfg.Place,
 		Sync: runner.SyncNow,
 	}, handlers.Auth{Store: st, Limiter: auth.NewLoginLimiter(10, 15*time.Minute)},
-		server.Options{CORSOrigins: cfg.CORSOrigins})
+		server.Options{CORSOrigins: cfg.CORSOrigins, Alexa: alexaHandler})
 	if users, err := st.ListUsers(ctx); err == nil {
 		if len(users) == 0 {
 			logger.Printf(" Inga användare för frontend-appen än – skapa en med: npm run user -- create -email <e-post>")

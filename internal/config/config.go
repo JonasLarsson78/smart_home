@@ -38,6 +38,9 @@ type Config struct {
 	SensorRetention time.Duration  // how long sensor readings are kept
 	LANSubnets      []netip.Prefix // LAN_SUBNET: where to look for plugs (needed in Docker before the first plug)
 	LANErr          error
+
+	AlexaSkillID    string // ALEXA_SKILL_ID: enables POST /alexa
+	AlexaSkipVerify bool   // ALEXA_SKIP_VERIFY: skip Amazon's signature check (local curl testing only)
 }
 
 // Tuya holds the Tuya IoT project credentials (used to fetch plugs and their keys).
@@ -85,6 +88,8 @@ func Load() Config {
 			c.CORSOrigins = append(c.CORSOrigins, o)
 		}
 	}
+	c.AlexaSkillID = strings.TrimSpace(os.Getenv("ALEXA_SKILL_ID"))
+	c.AlexaSkipVerify, _ = strconv.ParseBool(os.Getenv("ALEXA_SKIP_VERIFY"))
 	return c
 }
 
