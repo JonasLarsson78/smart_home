@@ -567,3 +567,67 @@ func TestIRDevicesIntegration(t *testing.T) {
 		t.Fatal("unknown IR device accepted")
 	}
 }
+
+func TestLightsIntegration(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	for _, x := range []store.Light{
+		{Name: "TV Backlight", Device: "AA", SKU: "H6099"},
+		{Name: "Golvlampa", Device: "BB", SKU: "H6008"},
+	} {
+		if err := s.UpsertLight(ctx, x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Renamed in the app: followed. Renamed via the API: kept.
+	if err := s.UpsertLight(ctx, store.Light{Name: "Lamplist", Device: "AA", SKU: "H6099"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenameLight(ctx, 2, "Hörnlampa"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertLight(ctx, store.Light{Name: "Floor", Device: "BB", SKU: "H6008"}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := s.ListLights(ctx)
+	if len(list) != 2 || list[0].Name != "Lamplist" || list[1].Name != "Hörnlampa" || list[0].SKU != "H6099" {
+		t.Fatalf("lights = %+v", list)
+	}
+	if err := s.RenameLight(ctx, 2, "Lamplist"); !errors.Is(err, store.ErrDuplicate) {
+		t.Fatalf("duplicate name: %v", err)
+	}
+	if x, err := s.GetLight(ctx, "Hörnlampa"); err != nil || x.ID != 2 {
+		t.Fatalf("GetLight = %+v, %v", x, err)
+	}
+
+	b, k := 40, 2700
+	id, err := s.CreateGroup(ctx, store.NewGroup{Name: "TV", Lights: []store.GroupLight{
+		{ID: 1, Brightness: &b, Color: ptr("#ff8800")},
+		{ID: 2, Kelvin: &k},
+		{ID: 1}, // listed twice: the first entry is kept
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, _ := s.GetGroup(ctx, "TV")
+	if g.ID != id || len(g.Lights) != 2 || g.Lights[0].ID != 1 || *g.Lights[0].Brightness != 40 ||
+		*g.Lights[0].Color != "#ff8800" || g.Lights[0].Kelvin != nil || g.Lights[1].ID != 2 || *g.Lights[1].Kelvin != 2700 {
+		t.Fatalf("group = %+v", g)
+	}
+	// Other changes leave the lights; Lights replaces them.
+	if err := s.UpdateGroup(ctx, id, store.GroupUpdate{Name: ptr("TV-hörna")}); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ = s.GetGroup(ctx, strconv.Itoa(id)); len(g.Lights) != 2 {
+		t.Fatalf("lights lost: %+v", g)
+	}
+	if err := s.UpdateGroup(ctx, id, store.GroupUpdate{Lights: []store.GroupLight{{ID: 2}}}); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ = s.GetGroup(ctx, strconv.Itoa(id)); len(g.Lights) != 1 || g.Lights[0].ID != 2 || g.Lights[0].Kelvin != nil {
+		t.Fatalf("lights not replaced: %+v", g)
+	}
+	if _, err := s.CreateGroup(ctx, store.NewGroup{Name: "Trasig lampa", Lights: []store.GroupLight{{ID: 99}}}); err == nil {
+		t.Fatal("unknown light accepted")
+	}
+}

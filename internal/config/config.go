@@ -39,6 +39,8 @@ type Config struct {
 	LANSubnets      []netip.Prefix // LAN_SUBNET: where to look for plugs (needed in Docker before the first plug)
 	LANErr          error
 
+	GoveeAPIKey string // GOVEE_API_KEY: enables lights from the Govee Home app
+
 	AlexaSkillID    string // ALEXA_SKILL_ID: enables POST /alexa
 	AlexaSkipVerify bool   // ALEXA_SKIP_VERIFY: skip Amazon's signature check (local curl testing only)
 }
@@ -88,6 +90,7 @@ func Load() Config {
 			c.CORSOrigins = append(c.CORSOrigins, o)
 		}
 	}
+	c.GoveeAPIKey = strings.TrimSpace(os.Getenv("GOVEE_API_KEY"))
 	c.AlexaSkillID = strings.TrimSpace(os.Getenv("ALEXA_SKILL_ID"))
 	c.AlexaSkipVerify, _ = strconv.ParseBool(os.Getenv("ALEXA_SKIP_VERIFY"))
 	return c

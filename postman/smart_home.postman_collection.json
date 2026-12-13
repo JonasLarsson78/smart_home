@@ -73,6 +73,11 @@
     {
       "key": "irId",
       "value": "TV"
+    },
+    {
+      "key": "lightId",
+      "value": "1",
+      "description": "Lampans nummer eller namn"
     }
   ],
   "item": [
@@ -790,6 +795,38 @@
           }
         },
         {
+          "name": "Lampor i gruppen",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}"
+              ]
+            },
+            "description": "Ersätter gruppens lampor. De tänds när gruppen slås på (med brightness/color/kelvin om angivet) och släcks när den slås av. [] tar bort alla.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lights\": [\n    {\n      \"id\": \"TV Backlight 3 Lite\",\n      \"brightness\": 40,\n      \"kelvin\": 2700\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "Ta bort grupp",
           "request": {
             "method": "DELETE",
@@ -1274,6 +1311,220 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"code\": \"volume_control\",\n  \"value\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Lampor (Govee)",
+      "description": "Lampor från Govee Home-appen (t.ex. lamplisten bakom TV:n). Kräver GOVEE_API_KEY i .env. {{lightId}} är nummer eller namn.",
+      "item": [
+        {
+          "name": "Lista lampor",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/lights",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lights"
+              ]
+            },
+            "description": "Med läge: online, on, brightness, color eller kelvin."
+          }
+        },
+        {
+          "name": "Synka lampor",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/lights/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lights",
+                "sync"
+              ]
+            },
+            "description": "Hämtar lamporna från Govee-kontot nu (görs annars var 10:e minut)."
+          }
+        },
+        {
+          "name": "Hämta lampa",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/lights/{{lightId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lights",
+                "{{lightId}}"
+              ]
+            },
+            "description": "Nummer eller namn, med läge."
+          }
+        },
+        {
+          "name": "Byt namn",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lights/{{lightId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lights",
+                "{{lightId}}"
+              ]
+            },
+            "description": "Behålls även om namnet ändras i appen.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"TV-ljus\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Tänd",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/lights/{{lightId}}/on",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lights",
+                "{{lightId}}",
+                "on"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Släck",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/lights/{{lightId}}/off",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lights",
+                "{{lightId}}",
+                "off"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Växla",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/lights/{{lightId}}/toggle",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lights",
+                "{{lightId}}",
+                "toggle"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Ljusstyrka och färg",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lights/{{lightId}}/set",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lights",
+                "{{lightId}}",
+                "set"
+              ]
+            },
+            "description": "Valfria fält: on, brightness (1–100), color (\"#rrggbb\") eller kelvin (2000–9000).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"on\": true,\n  \"brightness\": 40,\n  \"color\": \"#ff8800\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Färgtemperatur",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lights/{{lightId}}/set",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lights",
+                "{{lightId}}",
+                "set"
+              ]
+            },
+            "description": "Varmvitt 2700 K, kallvitt 6500 K.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kelvin\": 2700\n}",
               "options": {
                 "raw": {
                   "language": "json"

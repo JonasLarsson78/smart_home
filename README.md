@@ -13,6 +13,7 @@ cmd/user/             # verktyg: användare för frontend-appen (e-post + lösen
 cmd/tuyasetup/        # kör synken mot Tuya-kontot direkt, med utskrift
 internal/tuya/        # lokalt Tuya-protokoll (3.3, 3.4, 3.5) + nätverkssökning
 internal/tuyacloud/   # Tuya moln-API (uttag, sensorer, namn och nycklar)
+internal/govee/       # Govee moln-API (lampor från Govee Home-appen)
 internal/plugsync/    # håller uttag och sensorer i databasen i takt med Tuya-appen
 internal/sensors/     # tolkar sensorvärden (temperatur, luftfuktighet, batteri)
 internal/plugs/       # uttag: på/av/växla/status/energi
@@ -205,18 +206,24 @@ collectionen exporteras – och stäng av *SSL certificate verification* (själv
 | PATCH  | `/sensors/{sid}`              | `{"name":"..."}` – behålls även om namnet ändras i appen |
 | GET    | `/sensors/{sid}/history`      | Värden över tid, `?hours=24` (max 2160)               |
 | GET    | `/sensors/{sid}/stats`        | Lägsta/högsta/medel per dag, `?days=7` (max 365)      |
-| GET    | `/ir`                         | IR-apparater (TV, soundbar, Apple TV ...) från Smart Life – se *IR-apparater* |
+| GET    | `/ir`                         | IR-apparater (TV, Apple TV ...) från Smart Life – se *IR-apparater* |
 | GET    | `/ir/{iid}`                   | En IR-apparat (nummer eller namn)                     |
 | PATCH  | `/ir/{iid}`                   | `{"name":"..."}` – behålls även om namnet ändras i appen |
 | POST   | `/ir/{iid}/on` `/off`         | Skicka av/på-koden (Power)                            |
 | POST   | `/ir/{iid}/keys/{key}`        | Tryck på en knapp: `menu`, `ok`, `mute`, `hdmi1` ... eller `power` |
 | POST   | `/ir/{iid}/command`           | Valfritt Tuya-kommando: `{"code":"volume_control","value":1}` |
+| GET    | `/lights`                     | Lampor från Govee Home-appen med läge – se *Lampor (Govee)* |
+| POST   | `/lights/sync`                | Hämta lampor från Govee-kontot nu (görs annars var 10:e minut) |
+| GET    | `/lights/{lid}`               | En lampa (nummer eller namn) med läge                 |
+| PATCH  | `/lights/{lid}`               | `{"name":"..."}` – behålls även om namnet ändras i appen |
+| POST   | `/lights/{lid}/on` `/off` `/toggle` | Tänd, släck eller växla                         |
+| POST   | `/lights/{lid}/set`           | `{"on":true,"brightness":40,"color":"#ff8800"}` eller `{"kelvin":2700}` – valfria fält |
 | GET    | `/groups`                     | Lista grupper med läge – gruppen är på om något uttag är på |
-| POST   | `/groups`                     | `{"name":"Kontor","icon":"🖥️","icon_color":"#f59e0b","alexa_name":"office","plugs":[1,"Taklampa"],"ir":[...]}` |
+| POST   | `/groups`                     | `{"name":"Kontor","icon":"🖥️","icon_color":"#f59e0b","alexa_name":"office","plugs":[1,"Taklampa"],"ir":[...],"lights":[...]}` |
 | GET    | `/groups/{gid}`               | Gruppen med läget för varje uttag                     |
-| PATCH  | `/groups/{gid}`               | `{"name":"..."}`, `{"icon":"..."}`, `{"icon_color":"#0af"}`, `{"alexa_name":"office"}` (`""` tar bort) och/eller `{"plugs":[...]}` / `{"ir":[...]}` (ersätter) |
+| PATCH  | `/groups/{gid}`               | `{"name":"..."}`, `{"icon":"..."}`, `{"icon_color":"#0af"}`, `{"alexa_name":"office"}` (`""` tar bort) och/eller `{"plugs":[...]}` / `{"ir":[...]}` / `{"lights":[...]}` (ersätter) |
 | DELETE | `/groups/{gid}`               | Ta bort gruppen (uttagen påverkas inte)               |
-| POST   | `/groups/{gid}/on` `/off` `/toggle` | Styr alla uttag i gruppen samtidigt, och IR-apparaternas knappar i tur och ordning |
+| POST   | `/groups/{gid}/on` `/off` `/toggle` | Styr alla uttag och lampor i gruppen samtidigt, och IR-apparaternas knappar i tur och ordning |
 | GET    | `/groups/{gid}/history`       | Händelser som gjorts via gruppen                      |
 | GET    | `/groups/{gid}/schedules`     | Gruppens scheman                                      |
 | POST   | `/groups/{gid}/schedules`     | `{"action":"off","time":"23:00","days":["alla"]}`     |
@@ -229,7 +236,8 @@ namnet på en ikon i appens ikonbibliotek (t.ex. `"sofa"` i Lucide) – appen be
 `alexa_name` är namnet Alexa känner igen gruppen på, på engelska (t.ex. `"office"` för Kontor) – se *Alexa*.
 Det måste vara unikt; utan det används gruppens namn.
 Toggle på en grupp släcker allt om något är tänt, annars tänds allt.
-Grupper kan också innehålla IR-apparater, med egna knappar för på och av – se *IR-apparater*.
+Grupper kan också innehålla IR-apparater, med egna knappar för på och av – se *IR-apparater* – och
+lampor från Govee – se *Lampor (Govee)*.
 Scheman och timers för grupper ändras/tas bort via `/schedules/{sid}` och `/timers/{tid}`, precis som för uttag,
 och följer gruppens aktuella uttag. Tas gruppen bort försvinner även dess scheman och timers.
 
@@ -240,7 +248,7 @@ med valfri `"offset_minutes"` (−180 till 180; −30 = 30 min före). Tiderna r
 i `.env` – ingen extern tjänst. Dagar utan soluppgång/solnedgång (midnattssol, polarnatt) hoppas över.
 Alla scheman visar `next_run`.
 
-## IR-apparater (TV, soundbar, Apple TV ...)
+## IR-apparater (TV, Apple TV ...)
 
 En IR-dosa (Tuya "Smart IR", kategori `wnykq`) styr apparater med IR. Lägg till apparaterna under dosan i
 Smart Life-appen (t.ex. TV → LG); de hämtas sedan av synken (`POST /plugs/sync`, och automatiskt) och syns
@@ -256,7 +264,7 @@ IR skickar bara koder: API:t vet aldrig om TV:n är på, och många apparater ha
 
 **I grupper** får varje IR-apparat egna knappar för *på* och *av*, som trycks i tur och ordning (en kod i
 taget, 0,4 s isär). På så sätt blir *på* och *av* två olika automationer, som också fungerar med scheman,
-timers och Alexa. Exempel: Apple TV väcks med Menu (då startar TV och soundbar via HDMI-CEC), och TV:ns
+timers och Alexa. Exempel: Apple TV väcks med Menu (då startar allt via HDMI-CEC), och TV:ns
 Power stänger av allt:
 
 ```json
@@ -270,6 +278,36 @@ POST /api/v1/groups
 `"on"`/`"off"` är en knapp, en lista med knappar (högst 10) eller `"none"`. Utelämnas de, eller anges
 bara apparatens nummer eller namn (`"ir": ["TV"]`), blir det `power`. Toggle på en grupp med bara
 IR-apparater räknas som *på*. IR-händelser loggas inte i historiken (bara uttag).
+
+## Lampor (Govee)
+
+Lampor från Govee Home-appen, t.ex. en lamplist bakom TV:n, styrs via Govees moln (gratis). Skaffa en
+API-nyckel i appen: profilen (gubben) → kugghjulet → *Apply for API Key*; den kommer på mejl. Lägg den i
+`.env` som `GOVEE_API_KEY`. Lamporna (allt i kontot som kan tändas och släckas) hämtas sedan vid start och
+var 10:e minut, eller direkt med `POST /lights/sync`, och syns i `GET /lights` med namnet från appen.
+
+```json
+GET /api/v1/lights
+[{"id": 1, "name": "TV Backlight 3 Lite", "device": "1D:AB:...", "sku": "H6099",
+  "online": true, "on": true, "brightness": 60, "color": null, "kelvin": 3700}]
+```
+
+`color` (`"#rrggbb"`) och `kelvin` (färgtemperatur, 2000–9000) visar vad lampan lyser med just nu – den
+ena är `null`. `brightness` är 1–100 %. Kunde läget inte läsas är fälten `null` och `error` förklarar.
+Läget sparas i 10 s, eftersom Govee bara tillåter omkring 10 000 anrop per dygn.
+
+**I grupper** följer lampan gruppen: den tänds när gruppen slås på och släcks när den slås av. Med
+`brightness`, `color` eller `kelvin` ställs den in när gruppen slås på (utan dem behåller den sin
+inställning). Toggle släcker gruppen om något uttag eller någon lampa är tänd.
+
+```json
+PATCH /api/v1/groups/TV
+{"lights": [{"id": "TV Backlight 3 Lite", "brightness": 40, "kelvin": 2700}]}
+```
+
+`"lights"` kan också vara bara nummer eller namn: `"lights": [1]`. `GET /groups` visar inte lampornas
+läge (det skulle kosta Govee-anrop varje gång); `GET /groups/{gid}` gör det. Lamphändelser loggas inte i
+historiken (bara uttag).
 
 ## Alexa
 
@@ -367,6 +405,7 @@ certificate from a trusted certificate authority"*.
 | `SENSOR_INTERVAL` | `5m`             | hur ofta sensorer läses från Tuya-molnet (`0` = av) |
 | `SENSOR_RETENTION_DAYS` | `365`      | hur länge sensorvärden sparas                 |
 | `CORS_ORIGINS`  | –                  | frontend-appens adresser, t.ex. `http://localhost:5173,https://min-app.vercel.app` |
+| `GOVEE_API_KEY` | –                  | aktiverar lampor från Govee Home-appen          |
 | `ALEXA_SKILL_ID` | –                 | aktiverar `POST /alexa` för Alexa-skillen        |
 | `ALEXA_SKIP_VERIFY` | `false`        | hoppar över Amazons signaturkontroll – **bara** för lokal test med curl |
 

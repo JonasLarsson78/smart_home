@@ -21,6 +21,7 @@ import (
 	"github.com/jonas/go_api/internal/config"
 	"github.com/jonas/go_api/internal/control"
 	"github.com/jonas/go_api/internal/db"
+	"github.com/jonas/go_api/internal/govee"
 	"github.com/jonas/go_api/internal/handlers"
 	"github.com/jonas/go_api/internal/jobs"
 	"github.com/jonas/go_api/internal/plugs"
@@ -131,6 +132,15 @@ func main() {
 		}
 	}
 
+	// Govee: lights from the Govee Home app (e.g. a light strip behind the TV).
+	if cfg.GoveeAPIKey != "" {
+		gc := govee.New(cfg.GoveeAPIKey)
+		controller.Lights = gc
+		runner.Lights = &jobs.LightSync{Govee: gc, Store: st, Log: logger}
+		runner.LightSyncEvery = 10 * time.Minute
+		logger.Printf(" Lampor från Govee-appen hämtas var %s", runner.LightSyncEvery)
+	}
+
 	if err := runner.ReloadPlugs(ctx); err != nil {
 		fatal("Kunde inte läsa uttag: %v", err)
 	}
@@ -145,6 +155,9 @@ func main() {
 		Registry: registry, Control: controller, Store: st, Reload: runner.ReloadPlugs,
 		Loc: time.Local, PollInterval: cfg.PollInterval, Place: cfg.Place,
 		Sync: runner.SyncNow,
+	}
+	if runner.Lights != nil {
+		plugsHandler.SyncLights = runner.Lights.Sync
 	}
 	var alexaHandler http.Handler
 	if cfg.AlexaSkillID != "" {

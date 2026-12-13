@@ -9,13 +9,24 @@ import (
 )
 
 type Group struct {
-	ID        int       `json:"id"`
-	Name      string    `json:"name"`
-	Icon      *string   `json:"icon"`       // emoji or icon name chosen by the app; nil = none
-	IconColor *string   `json:"icon_color"` // hex colour, e.g. "#f59e0b"; nil = none
-	AlexaName *string   `json:"alexa_name"` // what Alexa recognises the group by, e.g. "office"; nil = Name
-	PlugIDs   []int     `json:"plug_ids"`
-	IR        []GroupIR `json:"ir"` // IR devices, in the order their codes are sent
+	ID        int          `json:"id"`
+	Name      string       `json:"name"`
+	Icon      *string      `json:"icon"`       // emoji or icon name chosen by the app; nil = none
+	IconColor *string      `json:"icon_color"` // hex colour, e.g. "#f59e0b"; nil = none
+	AlexaName *string      `json:"alexa_name"` // what Alexa recognises the group by, e.g. "office"; nil = Name
+	PlugIDs   []int        `json:"plug_ids"`
+	IR        []GroupIR    `json:"ir"`     // IR devices, in the order their codes are sent
+	Lights    []GroupLight `json:"lights"` // Govee lights
+}
+
+// GroupLight is a light in a group. It follows the group: on when the group is switched on,
+// off when it is switched off. Brightness (1–100), Color ("#rrggbb") and Kelvin are set when
+// it is switched on; nil keeps the light's own setting.
+type GroupLight struct {
+	ID         int     `json:"id"`
+	Brightness *int    `json:"brightness"`
+	Color      *string `json:"color"`
+	Kelvin     *int    `json:"kelvin"`
 }
 
 // GroupIR is an IR device in a group and the keys pressed on it, in order, when the group is
@@ -32,16 +43,18 @@ type NewGroup struct {
 	Icon, IconColor, AlexaName *string
 	PlugIDs                    []int
 	IR                         []GroupIR
+	Lights                     []GroupLight
 }
 
 // GroupUpdate holds optional changes; nil fields are left as they are.
 type GroupUpdate struct {
 	Name      *string
-	Icon      *string   // "" removes the icon
-	IconColor *string   // "" removes the colour
-	AlexaName *string   // "" removes the Alexa name
-	PlugIDs   []int     // replaces the plugs
-	IR        []GroupIR // replaces the IR devices (nil = unchanged)
+	Icon      *string      // "" removes the icon
+	IconColor *string      // "" removes the colour
+	AlexaName *string      // "" removes the Alexa name
+	PlugIDs   []int        // replaces the plugs
+	IR        []GroupIR    // replaces the IR devices (nil = unchanged)
+	Lights    []GroupLight // replaces the lights (nil = unchanged)
 }
 
 // ListGroups returns all groups with their members.
@@ -63,7 +76,7 @@ func (s *Store) ListGroups(ctx context.Context) ([]Group, error) {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].ID != id {
-			g := Group{ID: id, Name: name, PlugIDs: []int{}, IR: []GroupIR{}}
+			g := Group{ID: id, Name: name, PlugIDs: []int{}, IR: []GroupIR{}, Lights: []GroupLight{}}
 			if icon.Valid {
 				g.Icon = &icon.String
 			}
@@ -83,7 +96,48 @@ func (s *Store) ListGroups(ctx context.Context) ([]Group, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return out, s.addIRMembers(ctx, out)
+	if err := s.addIRMembers(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, s.addLightMembers(ctx, out)
+}
+
+// addLightMembers fills in Lights.
+func (s *Store) addLightMembers(ctx context.Context, groups []Group) error {
+	rows, err := s.DB.QueryContext(ctx, `SELECT group_id, light_id, brightness, color, kelvin
+		FROM plug_group_light_members ORDER BY group_id, position, light_id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	byID := make(map[int]*Group, len(groups))
+	for i := range groups {
+		byID[groups[i].ID] = &groups[i]
+	}
+	for rows.Next() {
+		var gid int
+		var m GroupLight
+		var bright, kelvin sql.NullInt64
+		var color sql.NullString
+		if err := rows.Scan(&gid, &m.ID, &bright, &color, &kelvin); err != nil {
+			return err
+		}
+		if bright.Valid {
+			v := int(bright.Int64)
+			m.Brightness = &v
+		}
+		if color.Valid {
+			m.Color = &color.String
+		}
+		if kelvin.Valid {
+			v := int(kelvin.Int64)
+			m.Kelvin = &v
+		}
+		if g := byID[gid]; g != nil {
+			g.Lights = append(g.Lights, m)
+		}
+	}
+	return rows.Err()
 }
 
 // addIRMembers fills in IR.
@@ -151,10 +205,13 @@ func (s *Store) CreateGroup(ctx context.Context, ng NewGroup) (int, error) {
 	if err := setIRMembers(ctx, tx, int(id64), ng.IR); err != nil {
 		return 0, err
 	}
+	if err := setLightMembers(ctx, tx, int(id64), ng.Lights); err != nil {
+		return 0, err
+	}
 	return int(id64), tx.Commit()
 }
 
-// UpdateGroup changes the name, icon, colour, Alexa name, plugs and/or IR devices of a group.
+// UpdateGroup changes the name, icon, colour, Alexa name, plugs, IR devices and/or lights of a group.
 func (s *Store) UpdateGroup(ctx context.Context, id int, u GroupUpdate) error {
 	name, plugIDs := u.Name, u.PlugIDs
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -208,6 +265,14 @@ func (s *Store) UpdateGroup(ctx context.Context, id int, u GroupUpdate) error {
 			return err
 		}
 	}
+	if u.Lights != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM plug_group_light_members WHERE group_id = ?", id); err != nil {
+			return err
+		}
+		if err := setLightMembers(ctx, tx, id, u.Lights); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -251,6 +316,23 @@ func setIRMembers(ctx context.Context, tx *sql.Tx, groupID int, members []GroupI
 		seen[m.ID] = true
 		if _, err := tx.ExecContext(ctx, `INSERT INTO plug_group_ir_members (group_id, ir_id, position, on_keys, off_keys)
 			VALUES (?, ?, ?, ?, ?)`, groupID, m.ID, len(seen), strings.Join(m.On, ","), strings.Join(m.Off, ",")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setLightMembers stores the lights in order. A light listed twice keeps its first entry.
+func setLightMembers(ctx context.Context, tx *sql.Tx, groupID int, members []GroupLight) error {
+	seen := map[int]bool{}
+	for _, m := range members {
+		if seen[m.ID] {
+			continue
+		}
+		seen[m.ID] = true
+		if _, err := tx.ExecContext(ctx, `INSERT INTO plug_group_light_members
+			(group_id, light_id, position, brightness, color, kelvin) VALUES (?, ?, ?, ?, ?, ?)`,
+			groupID, m.ID, len(seen), m.Brightness, m.Color, m.Kelvin); err != nil {
 			return err
 		}
 	}

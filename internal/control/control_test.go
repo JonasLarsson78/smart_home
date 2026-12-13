@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/jonas/go_api/internal/auth"
+	"github.com/jonas/go_api/internal/govee"
 	"github.com/jonas/go_api/internal/plugs"
 	"github.com/jonas/go_api/internal/store"
 	"github.com/jonas/go_api/internal/tuyacloud"
@@ -166,5 +168,99 @@ func TestIRKeyCommand(t *testing.T) {
 	}
 	if c := IRKeyCommand("menu", true); c.Code != "option" || c.Value != "menu" {
 		t.Errorf("menu = %+v", c)
+	}
+}
+
+type fakeLights struct {
+	mu   sync.Mutex
+	sent []string // "device:instance=value"
+	on   map[string]bool
+	fail string // device that fails
+}
+
+func (f *fakeLights) Control(_ context.Context, _, device string, cap govee.Capability, value any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if device == f.fail {
+		return errors.New("offline")
+	}
+	f.sent = append(f.sent, fmt.Sprintf("%s:%s=%v", device, cap.Instance, value))
+	if cap.Instance == govee.InstPower {
+		f.on[device] = value == 1
+	}
+	return nil
+}
+
+func (f *fakeLights) State(_ context.Context, _, device string) (govee.State, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	on := f.on[device]
+	return govee.State{On: &on}, nil
+}
+
+func TestSetLightOrder(t *testing.T) {
+	l := &fakeLights{on: map[string]bool{}}
+	c := &Controller{Events: &memEvents{}, Lights: l}
+	on, off, b, col := true, false, 40, "#ff8800"
+	ctx := context.Background()
+	if err := c.SetLight(ctx, "H6099", "d", LightSettings{On: &on, Brightness: &b, Color: &col}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(l.sent, " "); got != "d:powerSwitch=1 d:brightness=40 d:colorRgb=16746496" {
+		t.Fatalf("on sent %q", got)
+	}
+	l.sent = nil
+	if err := c.SetLight(ctx, "H6099", "d", LightSettings{On: &off, Brightness: &b}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(l.sent, " "); got != "d:brightness=40 d:powerSwitch=0" {
+		t.Fatalf("off sent %q", got)
+	}
+	if err := (&Controller{}).SetLight(ctx, "H6099", "d", LightSettings{On: &on}); !errors.Is(err, ErrNoLights) {
+		t.Fatalf("without client: %v", err)
+	}
+}
+
+func TestRunGroupLights(t *testing.T) {
+	l := &fakeLights{on: map[string]bool{}}
+	c := &Controller{Events: &memEvents{}, Lights: l}
+	k := 2700
+	members := []Member{
+		{ID: 1, Name: "TV Backlight", LightDevice: "strip", LightSKU: "H6099", LightOn: LightSettings{Kelvin: &k}},
+		{ID: 2, Name: "Golvlampa", LightDevice: "floor", LightSKU: "H6008"},
+	}
+	ctx := context.Background()
+
+	res := c.RunGroup(ctx, members, plugs.ActionOn, Origin{Source: SourceAPI})
+	for _, r := range res {
+		if !r.OK || !r.Light || r.On == nil || !*r.On {
+			t.Fatalf("on results = %+v", res)
+		}
+	}
+	sort.Strings(l.sent)
+	if got := strings.Join(l.sent, " "); got != "floor:powerSwitch=1 strip:colorTemperatureK=2700 strip:powerSwitch=1" {
+		t.Fatalf("on sent %q", got)
+	}
+
+	// Toggle: a light is on, so the group is switched off – without brightness or colour.
+	l.sent = nil
+	c.RunGroup(ctx, members, plugs.ActionToggle, Origin{Source: SourceAPI})
+	sort.Strings(l.sent)
+	if got := strings.Join(l.sent, " "); got != "floor:powerSwitch=0 strip:powerSwitch=0" {
+		t.Fatalf("toggle sent %q", got)
+	}
+
+	l.fail = "floor"
+	res = c.RunGroup(ctx, members, plugs.ActionOn, Origin{Source: SourceAPI})
+	if !res[0].OK || res[1].OK || res[1].Error == "" {
+		t.Fatalf("with a failing light = %+v", res)
+	}
+
+	st := c.Statuses(ctx, members)
+	if !st[0].OK || st[0].On == nil || !*st[0].On {
+		t.Fatalf("statuses = %+v", st)
+	}
+	if st := (&Controller{}).Statuses(ctx, members); st[0].OK || st[0].Error == "" {
+		t.Fatalf("statuses without client = %+v", st)
 	}
 }

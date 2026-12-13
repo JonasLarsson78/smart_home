@@ -27,14 +27,27 @@ type groupPlug struct {
 }
 
 type groupResponse struct {
-	ID        int         `json:"id"`
-	Name      string      `json:"name"`
-	Icon      *string     `json:"icon"`
-	IconColor *string     `json:"icon_color"`
-	AlexaName *string     `json:"alexa_name"`
-	On        *bool       `json:"on,omitempty"` // GET /groups: true if any plug is on
-	Plugs     []groupPlug `json:"plugs"`
-	IR        []groupIR   `json:"ir"`
+	ID        int          `json:"id"`
+	Name      string       `json:"name"`
+	Icon      *string      `json:"icon"`
+	IconColor *string      `json:"icon_color"`
+	AlexaName *string      `json:"alexa_name"`
+	On        *bool        `json:"on,omitempty"` // GET /groups: true if any plug is on
+	Plugs     []groupPlug  `json:"plugs"`
+	IR        []groupIR    `json:"ir"`
+	Lights    []groupLight `json:"lights"`
+}
+
+// groupLight is a light in a group with what is set when the group is switched on (null =
+// the light keeps its own setting). On and Error are only in GET /groups/{gid}.
+type groupLight struct {
+	ID         int     `json:"id"`
+	Name       string  `json:"name"`
+	Brightness *int    `json:"brightness"`
+	Color      *string `json:"color"`
+	Kelvin     *int    `json:"kelvin"`
+	On         *bool   `json:"on,omitempty"`
+	Error      string  `json:"error,omitempty"`
 }
 
 // groupIR is an IR device in a group with the keys pressed, in order, when the group is
@@ -56,6 +69,8 @@ type groupRequest struct {
 	Plugs     []any   `json:"plugs"`
 	// IR devices: 1, "TV" (power on and off) or {"id":"TV Box","on":["menu"],"off":[]}.
 	IR []any `json:"ir"`
+	// Lights: 1, "TV Backlight" or {"id":"TV Backlight","brightness":40,"color":"#ff8800"}.
+	Lights []any `json:"lights"`
 }
 
 var hexColor = regexp.MustCompile(`^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$`)
@@ -119,6 +134,11 @@ func (h Plugs) Groups(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	lightNames, err := h.lightNames(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
 	// Ask every plug that is in some group once, all at the same time.
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
@@ -154,7 +174,7 @@ func (h Plugs) Groups(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]groupResponse, len(groups))
 	for i, g := range groups {
-		out[i] = toGroupResponse(g, names, irNames)
+		out[i] = toGroupResponse(g, names, irNames, lightNames)
 		for j := range out[i].Plugs {
 			gp := &out[i].Plugs[j]
 			st := states[gp.ID]
@@ -181,9 +201,10 @@ func (h Plugs) GetGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	plugRes, _ := splitResults(h.Control.Statuses(ctx, members))
+	statuses := h.Control.Statuses(ctx, members)
+	plugRes, _, _ := splitResults(statuses)
 	writeJSON(w, http.StatusOK, map[string]any{"id": g.ID, "name": g.Name, "icon": g.Icon, "icon_color": g.IconColor,
-		"alexa_name": g.AlexaName, "plugs": plugRes, "ir": irMembers(members)})
+		"alexa_name": g.AlexaName, "plugs": plugRes, "ir": irMembers(members), "lights": lightMembers(members, statuses)})
 }
 
 // CreateGroup handles POST /groups
@@ -221,8 +242,12 @@ func (h Plugs) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	lights, ok := h.resolveLights(w, r, req.Lights)
+	if !ok {
+		return
+	}
 	id, err := h.Store.CreateGroup(r.Context(), store.NewGroup{
-		Name: name, Icon: icon, IconColor: color, AlexaName: alexaName, PlugIDs: ids, IR: irs,
+		Name: name, Icon: icon, IconColor: color, AlexaName: alexaName, PlugIDs: ids, IR: irs, Lights: lights,
 	})
 	if errors.Is(err, store.ErrDuplicate) {
 		writeError(w, http.StatusConflict, errDuplicateGroup)
@@ -274,8 +299,15 @@ func (h Plugs) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var lights []store.GroupLight
+	if req.Lights != nil {
+		if lights, ok = h.resolveLights(w, r, req.Lights); !ok {
+			return
+		}
+	}
 	err := h.Store.UpdateGroup(r.Context(), g.ID, store.GroupUpdate{
 		Name: req.Name, Icon: req.Icon, IconColor: req.IconColor, AlexaName: req.AlexaName, PlugIDs: ids, IR: irs,
+		Lights: lights,
 	})
 	if errors.Is(err, store.ErrDuplicate) {
 		writeError(w, http.StatusConflict, errDuplicateGroup)
@@ -319,7 +351,7 @@ func (h Plugs) groupAction(w http.ResponseWriter, r *http.Request, a plugs.Actio
 		return
 	}
 	if len(members) == 0 {
-		writeError(w, http.StatusBadRequest, errors.New("gruppen har inga uttag eller IR-apparater"))
+		writeError(w, http.StatusBadRequest, errors.New("gruppen har inga uttag, IR-apparater eller lampor"))
 		return
 	}
 	o := control.Origin{Source: control.SourceAPI, GroupID: &g.ID}
@@ -340,24 +372,44 @@ func (h Plugs) groupAction(w http.ResponseWriter, r *http.Request, a plugs.Actio
 	if okCount == 0 {
 		status = http.StatusBadGateway // nothing worked
 	}
-	plugRes, irRes := splitResults(results)
+	plugRes, irRes, lightRes := splitResults(results)
 	writeJSON(w, status, map[string]any{
 		"id": g.ID, "name": g.Name, "action": a,
-		"ok": okCount, "failed": len(results) - okCount, "plugs": plugRes, "ir": irRes,
+		"ok": okCount, "failed": len(results) - okCount, "plugs": plugRes, "ir": irRes, "lights": lightRes,
 	})
 }
 
-// splitResults separates plug results from IR results; both are non-nil.
-func splitResults(all []control.Result) (plugRes, irRes []control.Result) {
-	plugRes, irRes = []control.Result{}, []control.Result{}
+// splitResults separates plug, IR and light results; all are non-nil.
+func splitResults(all []control.Result) (plugRes, irRes, lightRes []control.Result) {
+	plugRes, irRes, lightRes = []control.Result{}, []control.Result{}, []control.Result{}
 	for _, res := range all {
-		if res.IR {
+		switch {
+		case res.IR:
 			irRes = append(irRes, res)
-		} else {
+		case res.Light:
+			lightRes = append(lightRes, res)
+		default:
 			plugRes = append(plugRes, res)
 		}
 	}
-	return plugRes, irRes
+	return plugRes, irRes, lightRes
+}
+
+// lightMembers lists the group's lights with their settings and, from statuses (same order
+// as members), whether they are on.
+func lightMembers(members []control.Member, statuses []control.Result) []groupLight {
+	out := []groupLight{}
+	for i, m := range members {
+		if !m.IsLight() {
+			continue
+		}
+		gl := groupLight{ID: m.ID, Name: m.Name, Brightness: m.LightOn.Brightness, Color: m.LightOn.Color, Kelvin: m.LightOn.Kelvin}
+		if i < len(statuses) {
+			gl.On, gl.Error = statuses[i].On, statuses[i].Error
+		}
+		out = append(out, gl)
+	}
+	return out
 }
 
 // irMembers lists the group's IR devices with their keys.
@@ -419,19 +471,104 @@ func (h Plugs) writeGroup(w http.ResponseWriter, r *http.Request, idOrName strin
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, status, toGroupResponse(g, names, irNames))
+	lightNames, err := h.lightNames(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, status, toGroupResponse(g, names, irNames, lightNames))
 }
 
-func toGroupResponse(g store.Group, names, irNames map[int]string) groupResponse {
+func toGroupResponse(g store.Group, names, irNames, lightNames map[int]string) groupResponse {
 	resp := groupResponse{ID: g.ID, Name: g.Name, Icon: g.Icon, IconColor: g.IconColor, AlexaName: g.AlexaName,
-		Plugs: []groupPlug{}, IR: []groupIR{}}
+		Plugs: []groupPlug{}, IR: []groupIR{}, Lights: []groupLight{}}
 	for _, id := range g.PlugIDs {
 		resp.Plugs = append(resp.Plugs, groupPlug{ID: id, Name: names[id]})
 	}
 	for _, m := range g.IR {
 		resp.IR = append(resp.IR, groupIR{ID: m.ID, Name: irNames[m.ID], On: m.On, Off: m.Off})
 	}
+	for _, m := range g.Lights {
+		resp.Lights = append(resp.Lights, groupLight{ID: m.ID, Name: lightNames[m.ID], Brightness: m.Brightness, Color: m.Color, Kelvin: m.Kelvin})
+	}
 	return resp
+}
+
+func (h Plugs) lightNames(ctx context.Context) (map[int]string, error) {
+	all, err := h.Store.ListLights(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[int]string, len(all))
+	for _, x := range all {
+		names[x.ID] = x.Name
+	}
+	return names, nil
+}
+
+// resolveLights turns [1, "TV Backlight", {"id":"TV Backlight","brightness":40,"color":"#ff8800"}]
+// into group lights. brightness, color and kelvin are set when the group is switched on.
+func (h Plugs) resolveLights(w http.ResponseWriter, r *http.Request, refs []any) ([]store.GroupLight, bool) {
+	all, err := h.Store.ListLights(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return nil, false
+	}
+	out := []store.GroupLight{}
+	for _, ref := range refs {
+		m, err := parseGroupLight(ref, all)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return nil, false
+		}
+		out = append(out, m)
+	}
+	return out, true
+}
+
+// parseGroupLight reads one entry of "lights" in a group request.
+func parseGroupLight(ref any, all []store.Light) (store.GroupLight, error) {
+	var m store.GroupLight
+	idRef := ref
+	if obj, isObj := ref.(map[string]any); isObj {
+		idRef = obj["id"]
+		var set control.LightSettings
+		for field, dst := range map[string]**int{"brightness": &set.Brightness, "kelvin": &set.Kelvin} {
+			switch v := obj[field].(type) {
+			case nil:
+			case float64:
+				n := int(v)
+				*dst = &n
+			default:
+				return m, fmt.Errorf("lampa %v: %s ska vara ett tal", idRef, field)
+			}
+		}
+		switch v := obj["color"].(type) {
+		case nil:
+		case string:
+			set.Color = &v
+		default:
+			return m, fmt.Errorf(`lampa %v: color ska vara en hexfärg, t.ex. "#ff8800"`, idRef)
+		}
+		if err := validLightSettings(&set); err != nil {
+			return m, fmt.Errorf("lampa %v: %v", idRef, err)
+		}
+		m.Brightness, m.Color, m.Kelvin = set.Brightness, set.Color, set.Kelvin
+	}
+	var key string
+	switch v := idRef.(type) {
+	case float64:
+		key = strconv.Itoa(int(v))
+	case string:
+		key = v
+	}
+	for _, x := range all {
+		if key != "" && (strconv.Itoa(x.ID) == key || x.Name == key) {
+			m.ID = x.ID
+			return m, nil
+		}
+	}
+	return m, fmt.Errorf("okänd lampa: %v", idRef)
 }
 
 func (h Plugs) irNames(ctx context.Context) (map[int]string, error) {

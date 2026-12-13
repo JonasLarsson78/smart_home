@@ -38,6 +38,10 @@ type Runner struct {
 	Sensors     *SensorPoller
 	SensorEvery time.Duration
 
+	// Lights are synced from the Govee account every LightSyncEvery (nil = off).
+	Lights         *LightSync
+	LightSyncEvery time.Duration
+
 	sunLoggedFor string // date the sun times were last logged for
 	lastSyncLog  string // what the last sync warned about, so it's logged only when it changes
 	syncMu       sync.Mutex
@@ -154,6 +158,9 @@ func (r *Runner) Start(ctx context.Context) {
 	}
 	if r.Syncer != nil && r.SyncEvery > 0 {
 		go r.syncLoop(ctx)
+	}
+	if r.Lights != nil && r.LightSyncEvery > 0 {
+		go r.every(ctx, r.LightSyncEvery, func(ctx context.Context) { _, _ = r.Lights.Sync(ctx) })
 	}
 	if r.Sensors != nil && r.SensorEvery > 0 {
 		go r.every(ctx, r.SensorEvery, r.Sensors.Poll)

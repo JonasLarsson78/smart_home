@@ -28,6 +28,7 @@ type Plugs struct {
 	Store        *store.Store
 	Reload       func(context.Context) error // re-reads plugs from the database
 	Sync         func(context.Context) (plugsync.Report, error)
+	SyncLights   func(context.Context) (jobs.LightReport, error) // nil = no GOVEE_API_KEY
 	Loc          *time.Location
 	PollInterval time.Duration
 	Place        *sun.Location // for sunrise/sunset schedules; nil if LATITUDE/LONGITUDE aren't set
