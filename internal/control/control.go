@@ -58,6 +58,11 @@ type LightClient interface {
 // answer, longer than e.g. Alexa can wait: the command then finishes in the background.
 const lightTimeout = 20 * time.Second
 
+// alexaLightWait is how long Alexa waits for a light before answering. The command is still
+// carried out (see lightTimeout); waiting longer only delays the answer, and Alexa gives up
+// after about 8 s.
+var alexaLightWait = 4 * time.Second // a var so tests can shorten it
+
 // ErrNoLights is returned for lights when the Govee API key isn't configured.
 var ErrNoLights = errors.New("lampor kräver GOVEE_API_KEY")
 
@@ -263,6 +268,12 @@ func (c *Controller) RunGroup(ctx context.Context, members []Member, a plugs.Act
 					defer cancel()
 					done <- c.SetLight(lctx, m.LightSKU, m.LightDevice, set)
 				}()
+				var gaveUp <-chan time.Time // Alexa answers sooner than her own deadline
+				if o.Source == SourceAlexa {
+					t := time.NewTimer(alexaLightWait)
+					defer t.Stop()
+					gaveUp = t.C
+				}
 				select {
 				case err := <-done:
 					if err != nil {
@@ -271,6 +282,9 @@ func (c *Controller) RunGroup(ctx context.Context, members []Member, a plugs.Act
 					}
 					results[i].OK, results[i].On = true, &on
 				case <-ctx.Done():
+				case <-gaveUp:
+				}
+				if !results[i].OK && results[i].Error == "" { // stopped waiting: it finishes in the background
 					results[i].OK, results[i].On, results[i].Pending = true, &on, true
 					go func() {
 						if err := <-done; err != nil && c.Log != nil {

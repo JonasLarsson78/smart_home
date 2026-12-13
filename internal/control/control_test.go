@@ -336,3 +336,29 @@ func (s *syncWriter) String() string {
 	defer s.mu.Unlock()
 	return s.b.String()
 }
+
+func TestRunGroupAlexaWaitsLessForLights(t *testing.T) {
+	old := alexaLightWait
+	alexaLightWait = 50 * time.Millisecond
+	defer func() { alexaLightWait = old }()
+	members := []Member{{ID: 1, Name: "TV Backlight 3 Lite", LightDevice: "strip", LightSKU: "H6099"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second) // plenty of time left
+	defer cancel()
+
+	l := &slowLights{fakeLights: fakeLights{on: map[string]bool{}}, delay: 300 * time.Millisecond, done: make(chan struct{})}
+	c := &Controller{Events: &memEvents{}, Lights: l}
+	start := time.Now()
+	res := c.RunGroup(ctx, members, plugs.ActionOn, Origin{Source: SourceAlexa})
+	if took := time.Since(start); !res[0].OK || !res[0].Pending || took > 250*time.Millisecond {
+		t.Fatalf("alexa: result %+v after %v", res[0], took)
+	}
+	<-l.done
+
+	// Others wait for the answer.
+	l = &slowLights{fakeLights: fakeLights{on: map[string]bool{}}, delay: 300 * time.Millisecond, done: make(chan struct{})}
+	c.Lights = l
+	res = c.RunGroup(ctx, members, plugs.ActionOn, Origin{Source: SourceAPI})
+	if !res[0].OK || res[0].Pending {
+		t.Fatalf("api: result %+v", res[0])
+	}
+}

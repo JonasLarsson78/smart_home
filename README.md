@@ -355,10 +355,11 @@ PATCH /api/v1/groups/TV
 läge (det skulle kosta Govee-anrop varje gång); `GET /groups/{gid}` gör det. Lamphändelser loggas inte i
 historiken (bara uttag).
 
-Govee-molnet tar ofta 6–8 s på sig att svara. Hinner det inte svara innan anropet måste svara (Alexa
-väntar bara ett par sekunder) körs kommandot klart i bakgrunden i stället för att avbrytas: lampan räknas
-som lyckad med `"pending": true`, och misslyckas det till slut står det i loggen (*"Lampan … Govee svarade
-till slut med fel"*).
+Govee-molnet tar ofta 6–8 s på sig att svara. Hinner det inte svara innan anropet måste svara körs
+kommandot klart i bakgrunden i stället för att avbrytas: lampan räknas som lyckad med `"pending": true`,
+och misslyckas det till slut står det i loggen (*"Lampan … Govee svarade till slut med fel"*). Alexa väntar
+högst 4 s på lampor, så att hon svarar i god tid före sin egen gräns på ungefär 8 s; API-anrop, scheman
+och timers väntar så länge de kan.
 
 ## Alexa
 
