@@ -20,7 +20,7 @@ const (
 
 // Texts the skill speaks.
 const (
-	TextWelcome    = "Jonas home is ready. Ask me if your server is online, or to turn a group on or off."
+	TextWelcome    = "Smart hub is ready. Ask me if your server is online, or to turn a group on or off."
 	TextHelp       = "You can ask: is my server online? Or say: turn on the office. What would you like to do?"
 	TextWhichGroup = "Which group?"
 	TextGoodbye    = "Goodbye"

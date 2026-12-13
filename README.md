@@ -333,16 +333,16 @@ historiken (bara uttag).
 
 ### Det här kan du säga
 
-Skillen heter **jonas home** och förstår engelska. Börja med *"Alexa, ask jonas home …"*, eller säg
-*"Alexa, open jonas home"* och sedan bara frasen. I konsolens Test-flik skriver du samma sak utan "Alexa".
+Skillen heter **smart hub** och förstår engelska. Börja med *"Alexa, ask smart hub …"*, eller säg
+*"Alexa, open smart hub"* och sedan bara frasen. I konsolens Test-flik skriver du samma sak utan "Alexa".
 
 | Du säger | Alexa svarar |
 |---|---|
-| *"Alexa, open jonas home"* | "Jonas home is ready. Ask me if your server is online, or to turn a group on or off." |
-| *"Alexa, ask jonas home is the server running"* | "Your server is online" (eller "…is not responding") |
-| *"Alexa, ask jonas home to turn on the office"* | "Turned Kontor on" |
-| *"Alexa, ask jonas home to turn off the office"* | "Turned Kontor off" |
-| *"Alexa, ask jonas home for help"* | hjälptext |
+| *"Alexa, open smart hub"* | "Smart hub is ready. Ask me if your server is online, or to turn a group on or off." |
+| *"Alexa, ask smart hub is the server running"* | "Your server is online" (eller "…is not responding") |
+| *"Alexa, ask smart hub to turn on the office"* | "Turned Kontor on" |
+| *"Alexa, ask smart hub to turn off the office"* | "Turned Kontor off" |
+| *"Alexa, ask smart hub for help"* | hjälptext |
 | *"stop"* / *"cancel"* (när skillen lyssnar) | "Goodbye" |
 
 För grupperna fungerar *turn on {grupp}*, *turn on the {grupp}*, *switch on {grupp}*, *switch {grupp} on*
@@ -373,7 +373,7 @@ att tidsstämpeln är högst 150 s gammal och att skill-id:t stämmer med `ALEXA
 
 | Alexa skickar | Svar |
 |---|---|
-| LaunchRequest | "Jonas home is ready. Ask me if your server is online, or to turn a group on or off." |
+| LaunchRequest | "Smart hub is ready. Ask me if your server is online, or to turn a group on or off." |
 | `GetServerStatusIntent` | "Your server is online" / "Your server is not responding" (pingar databasen) |
 | `TurnOnGroupIntent` / `TurnOffGroupIntent` | slår på/av gruppen i sloten `group` (uttag och IR-apparater): "Turned Kontor on" (loggas med källan `alexa`) |
 | `AMAZON.HelpIntent` | kort hjälptext |
