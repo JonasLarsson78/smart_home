@@ -87,3 +87,32 @@ func TestFindSpokenGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestIRKeys(t *testing.T) {
+	for _, tt := range []struct {
+		in   any
+		want string // "" = error
+	}{
+		{"menu", "menu"},
+		{" Menu ", "menu"},
+		{"none", "-"},
+		{[]any{}, "-"},
+		{[]any{"menu", "OK"}, "menu,ok"},
+		{[]any{"menu", 1}, ""},
+		{"a,b", ""},
+		{"", ""},
+		{3.0, ""},
+	} {
+		keys, err := irKeys(tt.in)
+		got := strings.Join(keys, ",")
+		if err == nil && got == "" {
+			got = "-"
+		}
+		if err != nil {
+			got = ""
+		}
+		if got != tt.want {
+			t.Errorf("irKeys(%v) = %q, %v; want %q", tt.in, got, err, tt.want)
+		}
+	}
+}

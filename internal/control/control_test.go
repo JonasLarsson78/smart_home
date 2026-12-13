@@ -3,12 +3,15 @@ package control
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/jonas/go_api/internal/auth"
 	"github.com/jonas/go_api/internal/plugs"
 	"github.com/jonas/go_api/internal/store"
+	"github.com/jonas/go_api/internal/tuyacloud"
 )
 
 type fakeDev struct {
@@ -93,5 +96,75 @@ func TestRunGroup(t *testing.T) {
 	st := c.Statuses(ctx, members)
 	if !st[0].OK || *st[0].On || st[2].OK || st[3].OK {
 		t.Fatalf("statuses = %+v", st)
+	}
+}
+
+type fakeIR struct {
+	mu   sync.Mutex
+	sent []string // "device:code=value"
+	fail string   // device id that fails
+}
+
+func (f *fakeIR) SendCommands(_ context.Context, deviceID string, cmds []tuyacloud.Command) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if deviceID == f.fail {
+		return errors.New("offline")
+	}
+	for _, c := range cmds {
+		f.sent = append(f.sent, fmt.Sprintf("%s:%s=%v", deviceID, c.Code, c.Value))
+	}
+	return nil
+}
+
+func TestRunGroupIR(t *testing.T) {
+	ir := &fakeIR{}
+	c := &Controller{Events: &memEvents{}, IR: ir}
+	members := []Member{
+		{ID: 2, Name: "Apple TV", IRDeviceID: "box", IROn: []string{"menu", "ok"}, IROff: []string{}},
+		{ID: 1, Name: "LG", IRDeviceID: "tv", IROn: []string{}, IROff: []string{"power"}},
+	}
+	ctx := context.Background()
+
+	res := c.RunGroup(ctx, members, plugs.ActionOn, Origin{Source: SourceAPI})
+	if got := strings.Join(ir.sent, " "); got != "box:option=menu box:option=ok" {
+		t.Fatalf("on sent %q", got)
+	}
+	if !res[0].OK || !res[0].IR || strings.Join(res[0].Keys, ",") != "menu,ok" || !res[1].OK || len(res[1].Keys) != 0 {
+		t.Fatalf("on results = %+v", res)
+	}
+
+	ir.sent = nil
+	c.RunGroup(ctx, members, plugs.ActionOff, Origin{Source: SourceAPI})
+	if got := strings.Join(ir.sent, " "); got != "tv:switch=false" {
+		t.Fatalf("off sent %q", got)
+	}
+
+	// Toggle on a group of only IR devices switches on.
+	ir.sent = nil
+	c.RunGroup(ctx, members, plugs.ActionToggle, Origin{Source: SourceAPI})
+	if got := strings.Join(ir.sent, " "); got != "box:option=menu box:option=ok" {
+		t.Fatalf("toggle sent %q", got)
+	}
+
+	ir.fail = "tv"
+	res = c.RunGroup(ctx, members, plugs.ActionOff, Origin{Source: SourceAPI})
+	if res[1].OK || res[1].Error == "" {
+		t.Fatalf("failure not reported: %+v", res[1])
+	}
+
+	// Without the cloud, IR devices fail with ErrNoIR.
+	res = (&Controller{Events: &memEvents{}}).RunGroup(ctx, members[1:], plugs.ActionOff, Origin{Source: SourceAPI})
+	if res[0].OK || !strings.Contains(res[0].Error, ErrNoIR.Error()) {
+		t.Fatalf("no cloud: %+v", res[0])
+	}
+}
+
+func TestIRKeyCommand(t *testing.T) {
+	if c := IRKeyCommand("power", false); c.Code != "switch" || c.Value != false {
+		t.Errorf("power off = %+v", c)
+	}
+	if c := IRKeyCommand("menu", true); c.Code != "option" || c.Value != "menu" {
+		t.Errorf("menu = %+v", c)
 	}
 }

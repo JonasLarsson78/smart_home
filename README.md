@@ -205,12 +205,18 @@ collectionen exporteras – och stäng av *SSL certificate verification* (själv
 | PATCH  | `/sensors/{sid}`              | `{"name":"..."}` – behålls även om namnet ändras i appen |
 | GET    | `/sensors/{sid}/history`      | Värden över tid, `?hours=24` (max 2160)               |
 | GET    | `/sensors/{sid}/stats`        | Lägsta/högsta/medel per dag, `?days=7` (max 365)      |
+| GET    | `/ir`                         | IR-apparater (TV, soundbar, Apple TV ...) från Smart Life – se *IR-apparater* |
+| GET    | `/ir/{iid}`                   | En IR-apparat (nummer eller namn)                     |
+| PATCH  | `/ir/{iid}`                   | `{"name":"..."}` – behålls även om namnet ändras i appen |
+| POST   | `/ir/{iid}/on` `/off`         | Skicka av/på-koden (Power)                            |
+| POST   | `/ir/{iid}/keys/{key}`        | Tryck på en knapp: `menu`, `ok`, `mute`, `hdmi1` ... eller `power` |
+| POST   | `/ir/{iid}/command`           | Valfritt Tuya-kommando: `{"code":"volume_control","value":1}` |
 | GET    | `/groups`                     | Lista grupper med läge – gruppen är på om något uttag är på |
-| POST   | `/groups`                     | `{"name":"Kontor","icon":"🖥️","icon_color":"#f59e0b","alexa_name":"office","plugs":[1,"Taklampa"]}` |
+| POST   | `/groups`                     | `{"name":"Kontor","icon":"🖥️","icon_color":"#f59e0b","alexa_name":"office","plugs":[1,"Taklampa"],"ir":[...]}` |
 | GET    | `/groups/{gid}`               | Gruppen med läget för varje uttag                     |
-| PATCH  | `/groups/{gid}`               | `{"name":"..."}`, `{"icon":"..."}`, `{"icon_color":"#0af"}`, `{"alexa_name":"office"}` (`""` tar bort) och/eller `{"plugs":[...]}` (ersätter) |
+| PATCH  | `/groups/{gid}`               | `{"name":"..."}`, `{"icon":"..."}`, `{"icon_color":"#0af"}`, `{"alexa_name":"office"}` (`""` tar bort) och/eller `{"plugs":[...]}` / `{"ir":[...]}` (ersätter) |
 | DELETE | `/groups/{gid}`               | Ta bort gruppen (uttagen påverkas inte)               |
-| POST   | `/groups/{gid}/on` `/off` `/toggle` | Styr alla uttag i gruppen samtidigt             |
+| POST   | `/groups/{gid}/on` `/off` `/toggle` | Styr alla uttag i gruppen samtidigt, och IR-apparaternas knappar i tur och ordning |
 | GET    | `/groups/{gid}/history`       | Händelser som gjorts via gruppen                      |
 | GET    | `/groups/{gid}/schedules`     | Gruppens scheman                                      |
 | POST   | `/groups/{gid}/schedules`     | `{"action":"off","time":"23:00","days":["alla"]}`     |
@@ -223,6 +229,7 @@ namnet på en ikon i appens ikonbibliotek (t.ex. `"sofa"` i Lucide) – appen be
 `alexa_name` är namnet Alexa känner igen gruppen på, på engelska (t.ex. `"office"` för Kontor) – se *Alexa*.
 Det måste vara unikt; utan det används gruppens namn.
 Toggle på en grupp släcker allt om något är tänt, annars tänds allt.
+Grupper kan också innehålla IR-apparater, med egna knappar för på och av – se *IR-apparater*.
 Scheman och timers för grupper ändras/tas bort via `/schedules/{sid}` och `/timers/{tid}`, precis som för uttag,
 och följer gruppens aktuella uttag. Tas gruppen bort försvinner även dess scheman och timers.
 
@@ -232,6 +239,37 @@ Dagar i scheman: `mon`–`sun` (eller `mån`–`sön`), `weekdays`/`vardagar`, `
 med valfri `"offset_minutes"` (−180 till 180; −30 = 30 min före). Tiderna räknas ut lokalt från `LATITUDE`/`LONGITUDE`
 i `.env` – ingen extern tjänst. Dagar utan soluppgång/solnedgång (midnattssol, polarnatt) hoppas över.
 Alla scheman visar `next_run`.
+
+## IR-apparater (TV, soundbar, Apple TV ...)
+
+En IR-dosa (Tuya "Smart IR", kategori `wnykq`) styr apparater med IR. Lägg till apparaterna under dosan i
+Smart Life-appen (t.ex. TV → LG); de hämtas sedan av synken (`POST /plugs/sync`, och automatiskt) och syns
+i `GET /ir` med namnet från appen. De styrs via Tuya-molnet med Tuyas vanliga kommandon (gratis – den
+betalda *IR Control Hub Open Service* behövs inte).
+
+IR skickar bara koder: API:t vet aldrig om TV:n är på, och många apparater har samma kod för av och på.
+
+**Knappar:** `power` (av/på-koden) eller apparatens övriga knappar, t.ex. `menu`, `ok`, `mute`, `back`,
+`exit`, `input`, `hdmi1`–`hdmi4`, `play`, `pause` (Tuyas `option`). Volym, kanal och piltangenter via
+`POST /ir/{iid}/command`: `{"code":"volume_control","value":1}`, `{"code":"channel_control","value":-1}`,
+`{"code":"direction","value":"up"}`.
+
+**I grupper** får varje IR-apparat egna knappar för *på* och *av*, som trycks i tur och ordning (en kod i
+taget, 0,4 s isär). På så sätt blir *på* och *av* två olika automationer, som också fungerar med scheman,
+timers och Alexa. Exempel: Apple TV väcks med Menu (då startar TV och soundbar via HDMI-CEC), och TV:ns
+Power stänger av allt:
+
+```json
+POST /api/v1/groups
+{"name": "TV", "alexa_name": "tv", "ir": [
+  {"id": "TV Box", "on": ["menu"], "off": "none"},
+  {"id": "TV",     "on": "none",   "off": ["power"]}
+]}
+```
+
+`"on"`/`"off"` är en knapp, en lista med knappar (högst 10) eller `"none"`. Utelämnas de, eller anges
+bara apparatens nummer eller namn (`"ir": ["TV"]`), blir det `power`. Toggle på en grupp med bara
+IR-apparater räknas som *på*. IR-händelser loggas inte i historiken (bara uttag).
 
 ## Alexa
 
@@ -279,7 +317,7 @@ att tidsstämpeln är högst 150 s gammal och att skill-id:t stämmer med `ALEXA
 |---|---|
 | LaunchRequest | "Jonas home is ready. Ask me if your server is online, or to turn a group on or off." |
 | `GetServerStatusIntent` | "Your server is online" / "Your server is not responding" (pingar databasen) |
-| `TurnOnGroupIntent` / `TurnOffGroupIntent` | slår på/av alla uttag i gruppen i sloten `group`: "Turned Kontor on" (loggas med källan `alexa`) |
+| `TurnOnGroupIntent` / `TurnOffGroupIntent` | slår på/av gruppen i sloten `group` (uttag och IR-apparater): "Turned Kontor on" (loggas med källan `alexa`) |
 | `AMAZON.HelpIntent` | kort hjälptext |
 | `AMAZON.StopIntent` / `AMAZON.CancelIntent` | "Goodbye", avslutar |
 | annan intent | "Sorry, I can't do that yet" |

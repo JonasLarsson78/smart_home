@@ -18,6 +18,28 @@ func (c fakeCloud) Devices(context.Context, string) ([]tuyacloud.Device, error) 
 type fakeStore struct {
 	plugs   []store.Plug
 	sensors []store.Sensor
+	irs     []store.IRDevice
+}
+
+func (s *fakeStore) ListIRDevices(context.Context) ([]store.IRDevice, error) {
+	return append([]store.IRDevice(nil), s.irs...), nil
+}
+
+func (s *fakeStore) UpsertIRDevice(_ context.Context, x store.IRDevice) error {
+	app := cmpOr(x.AppName, x.Name)
+	for i, e := range s.irs {
+		if e.DeviceID == x.DeviceID {
+			if e.AppName == "" || e.Name == e.AppName {
+				e.Name = x.Name
+			}
+			e.AppName, e.Category, e.Product = app, x.Category, x.Product
+			s.irs[i] = e
+			return nil
+		}
+	}
+	x.ID, x.AppName = len(s.irs)+1, app
+	s.irs = append(s.irs, x)
+	return nil
 }
 
 func (s *fakeStore) ListPlugs(context.Context) ([]store.Plug, error) { return s.plugs, nil }
@@ -303,5 +325,34 @@ func TestSyncAddsAndRenamesSensors(t *testing.T) {
 	}
 	if st.sensors[0].Scales != `{"va_temperature":1}` {
 		t.Errorf("scales lost: %+v", st.sensors[0])
+	}
+}
+
+func TestSyncAddsAndRenamesIRDevices(t *testing.T) {
+	cloud := fakeCloud{
+		{ID: "ir-hub", Name: "Smart IR", Category: "wnykq"},
+		{ID: "tv1", Name: "TV", Category: "infrared_tv", ProductName: "TV"},
+		{ID: "box1", Name: "TV Box", Category: "infrared_box", ProductName: "TV box"},
+	}
+	st := &fakeStore{}
+	s := newSyncer(cloud, st, nil)
+
+	rep, err := s.Sync(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.IRDevices != 2 || len(rep.IRDevicesAdded) != 2 || fmt.Sprint(rep.Skipped) != "[Smart IR]" {
+		t.Fatalf("report = %+v", rep)
+	}
+	if x := st.irs[0]; x.Name != "TV" || x.DeviceID != "tv1" || x.Category != "infrared_tv" {
+		t.Fatalf("ir device = %+v", x)
+	}
+	if rep, _ = s.Sync(context.Background()); len(rep.IRDevicesAdded)+len(rep.IRDevicesRenamed) != 0 {
+		t.Fatalf("second sync = %+v", rep)
+	}
+	cloud[1].Name = "LG"
+	rep, _ = s.Sync(context.Background())
+	if fmt.Sprint(rep.IRDevicesRenamed) != "[{1 TV LG}]" || st.irs[0].Name != "LG" {
+		t.Fatalf("rename: %+v, %+v", rep.IRDevicesRenamed, st.irs[0])
 	}
 }

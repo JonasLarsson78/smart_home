@@ -85,18 +85,24 @@ func main() {
 			}
 		},
 	}
+	// The Tuya cloud: the sync, sensors and IR devices (TV ...) use it.
+	var cloud *tuyacloud.Client
+	if cfg.Tuya.Enabled() {
+		c, err := tuyacloud.New(cfg.Tuya.Region, cfg.Tuya.AccessID, cfg.Tuya.AccessSecret)
+		if err != nil {
+			warn("Tuya: %v – automatisk synk av uttag och IR-apparater är avstängda", err)
+		} else {
+			cloud = c
+			controller.IR = cloud
+		}
+	}
 	// Keep plugs in step with the Tuya account: plugs added in the app show up by themselves.
 	switch {
 	case !cfg.Tuya.Enabled():
 		warn("TUYA_ACCESS_ID/TUYA_ACCESS_SECRET saknas – nya uttag från Tuya-appen läggs inte till automatiskt")
 	case cfg.LANErr != nil:
 		warn("%v – automatisk synk av uttag är avstängd", cfg.LANErr)
-	default:
-		cloud, err := tuyacloud.New(cfg.Tuya.Region, cfg.Tuya.AccessID, cfg.Tuya.AccessSecret)
-		if err != nil {
-			warn("Tuya: %v – automatisk synk av uttag är avstängd", err)
-			break
-		}
+	case cloud != nil:
 		runner.Syncer = &plugsync.Syncer{
 			Cloud: cloud, Store: st, DeviceHint: cfg.Tuya.DeviceHint, Subnets: cfg.LANSubnets,
 			Listen: 3 * time.Second,

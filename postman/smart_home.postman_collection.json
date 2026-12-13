@@ -69,6 +69,10 @@
     {
       "key": "alexaSkillId",
       "value": "amzn1.ask.skill.DITT-SKILL-ID"
+    },
+    {
+      "key": "irId",
+      "value": "TV"
     }
   ],
   "item": [
@@ -723,10 +727,10 @@
                 "groups"
               ]
             },
-            "description": "Uttag anges med nummer eller namn. icon (emoji eller ikonnamn, högst 64 tecken), icon_color (hexfärg, t.ex. #f59e0b) och alexa_name (engelskt namn för Alexa, t.ex. office) är valfria.",
+            "description": "Uttag anges med nummer eller namn. icon (emoji eller ikonnamn, högst 64 tecken), icon_color (hexfärg, t.ex. #f59e0b) och alexa_name (engelskt namn för Alexa, t.ex. office) är valfria. ir: IR-apparater med knappar för på/av, t.ex. {\"id\":\"TV Box\",\"on\":[\"menu\"],\"off\":\"none\"}; bara nummer/namn = power.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Kontor\",\n  \"icon\": \"🖥️\",\n  \"icon_color\": \"#f59e0b\",\n  \"alexa_name\": \"office\",\n  \"plugs\": [\n    1,\n    \"Taklampa\"\n  ]\n}",
+              "raw": "{\n  \"name\": \"Kontor\",\n  \"icon\": \"🖥️\",\n  \"icon_color\": \"#f59e0b\",\n  \"alexa_name\": \"office\",\n  \"plugs\": [\n    1,\n    \"Taklampa\"\n  ],\n  \"ir\": [\n    {\n      \"id\": \"TV Box\",\n      \"on\": [\n        \"menu\"\n      ],\n      \"off\": \"none\"\n    },\n    {\n      \"id\": \"TV\",\n      \"on\": \"none\",\n      \"off\": [\n        \"power\"\n      ]\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1112,6 +1116,170 @@
               ]
             },
             "description": "Lägsta/högsta/medel per dag."
+          }
+        }
+      ]
+    },
+    {
+      "name": "IR-apparater",
+      "description": "TV, soundbar, Apple TV ... som lagts till under IR-dosan i Smart Life. {{irId}} är nummer eller namn.",
+      "item": [
+        {
+          "name": "Lista IR-apparater",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ir",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ir"
+              ]
+            },
+            "description": "Hämtas av synken från Smart Life-appen."
+          }
+        },
+        {
+          "name": "Hämta IR-apparat",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ir/{{irId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ir",
+                "{{irId}}"
+              ]
+            },
+            "description": "Nummer eller namn."
+          }
+        },
+        {
+          "name": "Byt namn",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/ir/{{irId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ir",
+                "{{irId}}"
+              ]
+            },
+            "description": "Behålls även om namnet ändras i appen.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"LG\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Power på",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ir/{{irId}}/on",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ir",
+                "{{irId}}",
+                "on"
+              ]
+            },
+            "description": "Skickar av/på-koden. IR vet inte om apparaten redan är på."
+          }
+        },
+        {
+          "name": "Power av",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ir/{{irId}}/off",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ir",
+                "{{irId}}",
+                "off"
+              ]
+            },
+            "description": "Skickar av/på-koden."
+          }
+        },
+        {
+          "name": "Tryck på knapp",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ir/{{irId}}/keys/menu",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ir",
+                "{{irId}}",
+                "keys",
+                "menu"
+              ]
+            },
+            "description": "menu, ok, mute, back, exit, input, hdmi1 ... eller power."
+          }
+        },
+        {
+          "name": "Kommando",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/ir/{{irId}}/command",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ir",
+                "{{irId}}",
+                "command"
+              ]
+            },
+            "description": "Valfritt Tuya-kommando: volume_control (-5..5), channel_control, direction (up/down/left/right), option, switch.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"volume_control\",\n  \"value\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         }
       ]

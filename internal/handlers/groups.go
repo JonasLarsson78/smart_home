@@ -34,6 +34,16 @@ type groupResponse struct {
 	AlexaName *string     `json:"alexa_name"`
 	On        *bool       `json:"on,omitempty"` // GET /groups: true if any plug is on
 	Plugs     []groupPlug `json:"plugs"`
+	IR        []groupIR   `json:"ir"`
+}
+
+// groupIR is an IR device in a group with the keys pressed, in order, when the group is
+// switched on/off.
+type groupIR struct {
+	ID   int      `json:"id"`
+	Name string   `json:"name"`
+	On   []string `json:"on"`
+	Off  []string `json:"off"`
 }
 
 // groupRequest: plugs may be given as numbers (1) or names ("Kontor - Fönster").
@@ -44,6 +54,8 @@ type groupRequest struct {
 	IconColor *string `json:"icon_color"` // "#f59e0b" or "#fa0"; "" removes it in PATCH
 	AlexaName *string `json:"alexa_name"` // English name Alexa recognises, e.g. "office"; "" removes it in PATCH
 	Plugs     []any   `json:"plugs"`
+	// IR devices: 1, "TV" (power on and off) or {"id":"TV Box","on":["menu"],"off":[]}.
+	IR []any `json:"ir"`
 }
 
 var hexColor = regexp.MustCompile(`^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$`)
@@ -102,6 +114,11 @@ func (h Plugs) Groups(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	irNames, err := h.irNames(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
 	// Ask every plug that is in some group once, all at the same time.
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
@@ -137,7 +154,7 @@ func (h Plugs) Groups(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]groupResponse, len(groups))
 	for i, g := range groups {
-		out[i] = toGroupResponse(g, names)
+		out[i] = toGroupResponse(g, names, irNames)
 		for j := range out[i].Plugs {
 			gp := &out[i].Plugs[j]
 			st := states[gp.ID]
@@ -164,8 +181,9 @@ func (h Plugs) GetGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
+	plugRes, _ := splitResults(h.Control.Statuses(ctx, members))
 	writeJSON(w, http.StatusOK, map[string]any{"id": g.ID, "name": g.Name, "icon": g.Icon, "icon_color": g.IconColor,
-		"alexa_name": g.AlexaName, "plugs": h.Control.Statuses(ctx, members)})
+		"alexa_name": g.AlexaName, "plugs": plugRes, "ir": irMembers(members)})
 }
 
 // CreateGroup handles POST /groups
@@ -199,7 +217,13 @@ func (h Plugs) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, err := h.Store.CreateGroup(r.Context(), name, icon, color, alexaName, ids)
+	irs, ok := h.resolveIR(w, r, req.IR)
+	if !ok {
+		return
+	}
+	id, err := h.Store.CreateGroup(r.Context(), store.NewGroup{
+		Name: name, Icon: icon, IconColor: color, AlexaName: alexaName, PlugIDs: ids, IR: irs,
+	})
 	if errors.Is(err, store.ErrDuplicate) {
 		writeError(w, http.StatusConflict, errDuplicateGroup)
 		return
@@ -244,8 +268,14 @@ func (h Plugs) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var irs []store.GroupIR
+	if req.IR != nil {
+		if irs, ok = h.resolveIR(w, r, req.IR); !ok {
+			return
+		}
+	}
 	err := h.Store.UpdateGroup(r.Context(), g.ID, store.GroupUpdate{
-		Name: req.Name, Icon: req.Icon, IconColor: req.IconColor, AlexaName: req.AlexaName, PlugIDs: ids,
+		Name: req.Name, Icon: req.Icon, IconColor: req.IconColor, AlexaName: req.AlexaName, PlugIDs: ids, IR: irs,
 	})
 	if errors.Is(err, store.ErrDuplicate) {
 		writeError(w, http.StatusConflict, errDuplicateGroup)
@@ -289,7 +319,7 @@ func (h Plugs) groupAction(w http.ResponseWriter, r *http.Request, a plugs.Actio
 		return
 	}
 	if len(members) == 0 {
-		writeError(w, http.StatusBadRequest, errors.New("gruppen har inga uttag"))
+		writeError(w, http.StatusBadRequest, errors.New("gruppen har inga uttag eller IR-apparater"))
 		return
 	}
 	o := control.Origin{Source: control.SourceAPI, GroupID: &g.ID}
@@ -310,10 +340,35 @@ func (h Plugs) groupAction(w http.ResponseWriter, r *http.Request, a plugs.Actio
 	if okCount == 0 {
 		status = http.StatusBadGateway // nothing worked
 	}
+	plugRes, irRes := splitResults(results)
 	writeJSON(w, status, map[string]any{
 		"id": g.ID, "name": g.Name, "action": a,
-		"ok": okCount, "failed": len(results) - okCount, "plugs": results,
+		"ok": okCount, "failed": len(results) - okCount, "plugs": plugRes, "ir": irRes,
 	})
+}
+
+// splitResults separates plug results from IR results; both are non-nil.
+func splitResults(all []control.Result) (plugRes, irRes []control.Result) {
+	plugRes, irRes = []control.Result{}, []control.Result{}
+	for _, res := range all {
+		if res.IR {
+			irRes = append(irRes, res)
+		} else {
+			plugRes = append(plugRes, res)
+		}
+	}
+	return plugRes, irRes
+}
+
+// irMembers lists the group's IR devices with their keys.
+func irMembers(members []control.Member) []groupIR {
+	out := []groupIR{}
+	for _, m := range members {
+		if m.IsIR() {
+			out = append(out, groupIR{ID: m.ID, Name: m.Name, On: m.IROn, Off: m.IROff})
+		}
+	}
+	return out
 }
 
 // GroupHistory handles GET /groups/{gid}/history?limit=50.
@@ -359,15 +414,125 @@ func (h Plugs) writeGroup(w http.ResponseWriter, r *http.Request, idOrName strin
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, status, toGroupResponse(g, names))
+	irNames, err := h.irNames(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, status, toGroupResponse(g, names, irNames))
 }
 
-func toGroupResponse(g store.Group, names map[int]string) groupResponse {
-	resp := groupResponse{ID: g.ID, Name: g.Name, Icon: g.Icon, IconColor: g.IconColor, AlexaName: g.AlexaName, Plugs: []groupPlug{}}
+func toGroupResponse(g store.Group, names, irNames map[int]string) groupResponse {
+	resp := groupResponse{ID: g.ID, Name: g.Name, Icon: g.Icon, IconColor: g.IconColor, AlexaName: g.AlexaName,
+		Plugs: []groupPlug{}, IR: []groupIR{}}
 	for _, id := range g.PlugIDs {
 		resp.Plugs = append(resp.Plugs, groupPlug{ID: id, Name: names[id]})
 	}
+	for _, m := range g.IR {
+		resp.IR = append(resp.IR, groupIR{ID: m.ID, Name: irNames[m.ID], On: m.On, Off: m.Off})
+	}
 	return resp
+}
+
+func (h Plugs) irNames(ctx context.Context) (map[int]string, error) {
+	all, err := h.Store.ListIRDevices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[int]string, len(all))
+	for _, x := range all {
+		names[x.ID] = x.Name
+	}
+	return names, nil
+}
+
+// maxIRKeys caps the keys per device and action (they fit the 255-character column).
+const maxIRKeys = 10
+
+// irKeys reads the keys for one action: "menu", ["menu","ok"], "none" or [] (nothing). Keys are
+// "power" or a key name such as "menu": lower case, at most 20 characters, no commas.
+func irKeys(v any) ([]string, error) {
+	var raw []any
+	switch x := v.(type) {
+	case string:
+		if strings.EqualFold(strings.TrimSpace(x), "none") {
+			return []string{}, nil
+		}
+		raw = []any{x}
+	case []any:
+		raw = x
+	default:
+		return nil, errors.New(`ska vara en knapp ("power", "menu" ...), en lista med knappar eller "none"`)
+	}
+	if len(raw) > maxIRKeys {
+		return nil, fmt.Errorf("högst %d knappar", maxIRKeys)
+	}
+	keys := []string{}
+	for _, r := range raw {
+		str, ok := r.(string)
+		k := strings.ToLower(strings.TrimSpace(str))
+		if !ok || k == "" || utf8.RuneCountInString(k) > 20 || strings.ContainsRune(k, ',') ||
+			strings.IndexFunc(k, unicode.IsControl) >= 0 {
+			return nil, fmt.Errorf("ogiltig knapp %v", r)
+		}
+		keys = append(keys, k)
+	}
+	return keys, nil
+}
+
+// resolveIR turns [1, "TV", {"id":"TV Box","on":["menu"],"off":"none"}] into IR members; a
+// plain id or name, or a missing "on"/"off", means power.
+func (h Plugs) resolveIR(w http.ResponseWriter, r *http.Request, refs []any) ([]store.GroupIR, bool) {
+	all, err := h.Store.ListIRDevices(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return nil, false
+	}
+	find := func(ref any) (int, bool) {
+		var key string
+		switch v := ref.(type) {
+		case float64:
+			key = strconv.Itoa(int(v))
+		case string:
+			key = v
+		default:
+			return 0, false
+		}
+		for _, x := range all {
+			if strconv.Itoa(x.ID) == key || x.Name == key {
+				return x.ID, true
+			}
+		}
+		return 0, false
+	}
+	out := []store.GroupIR{}
+	for _, ref := range refs {
+		m := store.GroupIR{On: []string{control.KeyPower}, Off: []string{control.KeyPower}}
+		idRef := ref
+		if obj, isObj := ref.(map[string]any); isObj {
+			idRef = obj["id"]
+			for field, dst := range map[string]*[]string{"on": &m.On, "off": &m.Off} {
+				v, present := obj[field]
+				if !present {
+					continue
+				}
+				keys, err := irKeys(v)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, fmt.Errorf("IR-apparat %v, %s: %v", idRef, field, err))
+					return nil, false
+				}
+				*dst = keys
+			}
+		}
+		id, ok := find(idRef)
+		if !ok {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("okänd IR-apparat: %v", idRef))
+			return nil, false
+		}
+		m.ID = id
+		out = append(out, m)
+	}
+	return out, true
 }
 
 // members returns the group's plugs; Plug is nil for plugs that couldn't be loaded.

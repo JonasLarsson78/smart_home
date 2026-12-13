@@ -12,6 +12,7 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,23 +180,23 @@ func TestGroupsIntegration(t *testing.T) {
 		}
 	}
 
-	id, err := s.CreateGroup(ctx, "Kontor", ptr("🖥️"), ptr("#f59e0b"), ptr("office"), []int{1, 2, 2}) // duplicate member is ignored
+	id, err := s.CreateGroup(ctx, store.NewGroup{Name: "Kontor", Icon: ptr("🖥️"), IconColor: ptr("#f59e0b"), AlexaName: ptr("office"), PlugIDs: []int{1, 2, 2}}) // duplicate member is ignored
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateGroup(ctx, "Kontor", nil, nil, nil, nil); !errors.Is(err, store.ErrDuplicate) {
+	if _, err := s.CreateGroup(ctx, store.NewGroup{Name: "Kontor"}); !errors.Is(err, store.ErrDuplicate) {
 		t.Fatalf("duplicate group name: %v", err)
 	}
-	if _, err := s.CreateGroup(ctx, "Annan", nil, nil, ptr("office"), nil); !errors.Is(err, store.ErrDuplicate) {
+	if _, err := s.CreateGroup(ctx, store.NewGroup{Name: "Annan", AlexaName: ptr("office")}); !errors.Is(err, store.ErrDuplicate) {
 		t.Fatalf("duplicate Alexa name: %v", err)
 	}
-	if _, err := s.CreateGroup(ctx, "Trasig", nil, nil, nil, []int{99}); err == nil {
+	if _, err := s.CreateGroup(ctx, store.NewGroup{Name: "Trasig", PlugIDs: []int{99}}); err == nil {
 		t.Fatal("unknown plug accepted")
 	}
 	if gs, _ := s.ListGroups(ctx); len(gs) != 1 { // the failed create must be rolled back
 		t.Fatalf("groups after failed create = %+v", gs)
 	}
-	tomID, _ := s.CreateGroup(ctx, "Tom", nil, nil, nil, nil)
+	tomID, _ := s.CreateGroup(ctx, store.NewGroup{Name: "Tom"})
 
 	g, err := s.GetGroup(ctx, "Kontor")
 	if err != nil || g.ID != id || len(g.PlugIDs) != 2 || g.Icon == nil || *g.Icon != "🖥️" || g.IconColor == nil || *g.IconColor != "#f59e0b" ||
@@ -504,5 +505,65 @@ func TestUsersIntegration(t *testing.T) {
 	must(s.DeleteUser(ctx, id))
 	if _, err := s.UserByID(ctx, id); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("deleted user found: %v", err)
+	}
+}
+
+func TestIRDevicesIntegration(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	for _, x := range []store.IRDevice{
+		{Name: "TV", DeviceID: "tv1", Category: "infrared_tv", Product: "TV"},
+		{Name: "TV Box", DeviceID: "box1", Category: "infrared_box", Product: "TV box"},
+	} {
+		if err := s.UpsertIRDevice(ctx, x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Renamed in the app: followed. Renamed via the API: kept.
+	if err := s.UpsertIRDevice(ctx, store.IRDevice{Name: "LG", DeviceID: "tv1", Category: "infrared_tv"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenameIRDevice(ctx, 2, "Apple TV"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertIRDevice(ctx, store.IRDevice{Name: "Box", DeviceID: "box1", Category: "infrared_box"}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := s.ListIRDevices(ctx)
+	if len(list) != 2 || list[0].Name != "LG" || list[1].Name != "Apple TV" {
+		t.Fatalf("ir devices = %+v", list)
+	}
+	if err := s.RenameIRDevice(ctx, 2, "LG"); !errors.Is(err, store.ErrDuplicate) {
+		t.Fatalf("duplicate name: %v", err)
+	}
+
+	id, err := s.CreateGroup(ctx, store.NewGroup{Name: "TV", IR: []store.GroupIR{
+		{ID: 2, On: []string{"menu", "ok"}, Off: []string{}},
+		{ID: 1, On: []string{}, Off: []string{"power"}},
+		{ID: 2, On: []string{"power"}}, // listed twice: the first entry is kept
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, _ := s.GetGroup(ctx, "TV")
+	if g.ID != id || len(g.IR) != 2 || g.IR[0].ID != 2 || strings.Join(g.IR[0].On, ",") != "menu,ok" ||
+		len(g.IR[0].Off) != 0 || g.IR[1].ID != 1 || len(g.IR[1].On) != 0 || strings.Join(g.IR[1].Off, ",") != "power" {
+		t.Fatalf("group = %+v", g)
+	}
+	// Changing the plugs leaves the IR devices; IR nil leaves them too.
+	if err := s.UpdateGroup(ctx, id, store.GroupUpdate{Name: ptr("TV-hörna")}); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ = s.GetGroup(ctx, strconv.Itoa(id)); len(g.IR) != 2 {
+		t.Fatalf("IR lost: %+v", g)
+	}
+	if err := s.UpdateGroup(ctx, id, store.GroupUpdate{IR: []store.GroupIR{{ID: 1, On: []string{"power"}, Off: []string{"power"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ = s.GetGroup(ctx, strconv.Itoa(id)); len(g.IR) != 1 || g.IR[0].ID != 1 {
+		t.Fatalf("IR not replaced: %+v", g)
+	}
+	if _, err := s.CreateGroup(ctx, store.NewGroup{Name: "Trasig IR", IR: []store.GroupIR{{ID: 99}}}); err == nil {
+		t.Fatal("unknown IR device accepted")
 	}
 }

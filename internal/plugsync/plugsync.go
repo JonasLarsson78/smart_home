@@ -22,6 +22,10 @@ import (
 // PlugCategories are the Tuya categories handled as plugs (data point 1 = on/off).
 var PlugCategories = map[string]bool{"cz": true, "pc": true, "kg": true, "tdq": true}
 
+// IsIRDevice reports whether a Tuya category is a device under an IR blaster (infrared_tv,
+// infrared_box, infrared_stb ...), controlled through the cloud.
+func IsIRDevice(category string) bool { return strings.HasPrefix(category, "infrared_") }
+
 type Cloud interface {
 	Devices(ctx context.Context, anyDeviceID string) ([]tuyacloud.Device, error)
 }
@@ -31,6 +35,8 @@ type Store interface {
 	UpsertPlug(ctx context.Context, p store.Plug) error
 	ListSensors(ctx context.Context) ([]store.Sensor, error)
 	UpsertSensor(ctx context.Context, x store.Sensor) error
+	ListIRDevices(ctx context.Context) ([]store.IRDevice, error)
+	UpsertIRDevice(ctx context.Context, x store.IRDevice) error
 }
 
 // scaler is implemented by the real cloud client: the decimals of a device's values.
@@ -71,7 +77,11 @@ type Report struct {
 
 	Sensors        int            `json:"sensors"`                   // sensors in the Tuya account
 	SensorsAdded   []store.Sensor `json:"sensors_added,omitempty"`   // new in the database
-	SensorsRenamed []Rename       `json:"sensors_renamed,omitempty"` // took a new name from the app   // devices that aren't plugs
+	SensorsRenamed []Rename       `json:"sensors_renamed,omitempty"` // took a new name from the app
+
+	IRDevices        int              `json:"ir_devices"`                   // IR devices (TV ...) in the Tuya account
+	IRDevicesAdded   []store.IRDevice `json:"ir_devices_added,omitempty"`   // new in the database
+	IRDevicesRenamed []Rename         `json:"ir_devices_renamed,omitempty"` // took a new name from the app
 }
 
 // Rename is a plug that was renamed in the Tuya app.
@@ -94,18 +104,21 @@ func (s *Syncer) Sync(ctx context.Context) (Report, error) {
 	if err != nil {
 		return rep, fmt.Errorf("Tuya-molnet: %w", err)
 	}
-	var cloud, sensorDevs []tuyacloud.Device
+	var cloud, sensorDevs, irDevs []tuyacloud.Device
 	for _, d := range devices {
 		switch {
 		case PlugCategories[d.Category]:
 			cloud = append(cloud, d)
 		case sensors.Categories[d.Category]:
 			sensorDevs = append(sensorDevs, d)
+		case IsIRDevice(d.Category):
+			irDevs = append(irDevs, d)
 		default:
 			rep.Skipped = append(rep.Skipped, d.Name)
 		}
 	}
 	rep.Sensors = len(sensorDevs)
+	rep.IRDevices = len(irDevs)
 	rep.Plugs = len(cloud)
 	s.progress("  %d uttag i kontot", len(cloud))
 
@@ -180,7 +193,52 @@ func (s *Syncer) Sync(ctx context.Context) (Report, error) {
 			rep.Updated = append(rep.Updated, np)
 		}
 	}
-	return rep, s.syncSensors(ctx, sensorDevs, &rep)
+	if err := s.syncSensors(ctx, sensorDevs, &rep); err != nil {
+		return rep, err
+	}
+	return rep, s.syncIR(ctx, irDevs, &rep)
+}
+
+// syncIR adds new IR devices and follows renames in the app, like for sensors. They are
+// controlled through the cloud, so there's nothing to find on the network.
+func (s *Syncer) syncIR(ctx context.Context, devs []tuyacloud.Device, rep *Report) error {
+	existing, err := s.Store.ListIRDevices(ctx)
+	if err != nil {
+		return err
+	}
+	known := map[string]store.IRDevice{}
+	for _, x := range existing {
+		known[x.DeviceID] = x
+	}
+	for _, d := range devs {
+		x, isKnown := known[d.ID]
+		rename := isKnown && (x.AppName == "" || x.Name == x.AppName) && x.Name != d.Name
+		if isKnown && x.AppName == d.Name && x.Category == d.Category && x.Product == d.ProductName {
+			continue
+		}
+		nx := store.IRDevice{Name: d.Name, DeviceID: d.ID, Category: d.Category, Product: d.ProductName}
+		if !s.DryRun {
+			err := s.Store.UpsertIRDevice(ctx, nx)
+			if errors.Is(err, store.ErrDuplicate) {
+				if isKnown {
+					err, rename = nil, false
+				} else {
+					nx.Name, nx.AppName = d.Name+" ("+d.ID[len(d.ID)-4:]+")", d.Name
+					err = s.Store.UpsertIRDevice(ctx, nx)
+				}
+			}
+			if err != nil {
+				return fmt.Errorf("kunde inte spara IR-apparaten %s: %w", d.Name, err)
+			}
+		}
+		switch {
+		case !isKnown:
+			rep.IRDevicesAdded = append(rep.IRDevicesAdded, nx)
+		case rename:
+			rep.IRDevicesRenamed = append(rep.IRDevicesRenamed, Rename{ID: x.ID, From: x.Name, To: d.Name})
+		}
+	}
+	return nil
 }
 
 // syncSensors adds new sensors and follows renames in the app, like for plugs. Sensors are

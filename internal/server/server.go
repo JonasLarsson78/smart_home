@@ -102,6 +102,13 @@ func Routes(keys auth.KeyStore, p handlers.Plugs, a handlers.Auth, alexa http.Ha
 	route("GET /groups/{gid}/timers", p.GroupTimers)
 	route("POST /groups/{gid}/timers", p.CreateGroupTimer)
 
+	route("GET /ir", p.IRDevices)
+	route("GET /ir/{iid}", p.GetIRDevice)
+	route("PATCH /ir/{iid}", p.UpdateIRDevice)
+	route("POST /ir/{iid}/on", p.IROn)
+	route("POST /ir/{iid}/off", p.IROff)
+	route("POST /ir/{iid}/keys/{key}", p.IRKey)
+	route("POST /ir/{iid}/command", p.IRCommand)
 	route("GET /sensors", p.Sensors)
 	route("GET /sensors/{sid}", p.GetSensor)
 	route("PATCH /sensors/{sid}", p.UpdateSensor)

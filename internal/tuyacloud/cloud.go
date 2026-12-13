@@ -1,8 +1,9 @@
-// Package tuyacloud is a minimal client for the Tuya IoT cloud API (openapi.tuya*.com).
-// It is only used during setup to fetch device ids, names and local keys.
+// Package tuyacloud is a minimal client for the Tuya IoT cloud API (openapi.tuya*.com): device
+// ids, names and local keys for the sync, sensor values, and commands to IR devices.
 package tuyacloud
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -15,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -33,6 +35,7 @@ type Client struct {
 	ID       string // Access ID / Client ID
 	Secret   string // Access Secret / Client Secret
 	HTTP     *http.Client
+	mu       sync.Mutex // guards token: the sync, the sensor poller and IR commands share the client
 	token    string
 	tokenExp time.Time
 }
@@ -110,6 +113,26 @@ func (c *Client) Devices(ctx context.Context, anyDeviceID string) ([]Device, err
 	return list, nil
 }
 
+// Command is one standard instruction, e.g. {"code":"switch","value":true}.
+type Command struct {
+	Code  string `json:"code"`
+	Value any    `json:"value"`
+}
+
+// SendCommands sends standard instructions to a device. For IR devices added under an IR
+// blaster in the app (infrared_tv, infrared_box, ...) "switch" sends the power code.
+func (c *Client) SendCommands(ctx context.Context, deviceID string, cmds []Command) error {
+	body, err := json.Marshal(map[string]any{"commands": cmds})
+	if err != nil {
+		return err
+	}
+	if err := c.ensureToken(ctx); err != nil {
+		return err
+	}
+	var ok bool
+	return c.do(ctx, http.MethodPost, "/v1.0/devices/"+url.PathEscape(deviceID)+"/commands", nil, body, true, &ok)
+}
+
 func (c *Client) associatedDevices(ctx context.Context) ([]Device, error) {
 	var all []Device
 	lastRowKey := ""
@@ -136,6 +159,8 @@ func (c *Client) associatedDevices(ctx context.Context) ([]Device, error) {
 }
 
 func (c *Client) ensureToken(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.token != "" && time.Now().Before(c.tokenExp) {
 		return nil
 	}
@@ -143,7 +168,7 @@ func (c *Client) ensureToken(ctx context.Context) error {
 		AccessToken string `json:"access_token"`
 		ExpireTime  int    `json:"expire_time"` // seconds
 	}
-	if err := c.do(ctx, "/v1.0/token", url.Values{"grant_type": {"1"}}, false, &tok); err != nil {
+	if err := c.do(ctx, http.MethodGet, "/v1.0/token", url.Values{"grant_type": {"1"}}, nil, false, &tok); err != nil {
 		return fmt.Errorf("kunde inte logga in mot Tuya (kolla Access ID/Secret och region): %w", err)
 	}
 	c.token = tok.AccessToken
@@ -155,33 +180,38 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 	if err := c.ensureToken(ctx); err != nil {
 		return err
 	}
-	return c.do(ctx, path, q, true, out)
+	return c.do(ctx, http.MethodGet, path, q, nil, true, out)
 }
 
-func (c *Client) do(ctx context.Context, path string, q url.Values, withToken bool, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
+func (c *Client) do(ctx context.Context, method, path string, q url.Values, body []byte, withToken bool, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.URL.RawQuery = q.Encode()
 
 	t := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	token := ""
 	if withToken {
+		c.mu.Lock()
 		token = c.token
+		c.mu.Unlock()
 		req.Header.Set("access_token", token)
 	}
 	req.Header.Set("client_id", c.ID)
 	req.Header.Set("t", t)
 	req.Header.Set("sign_method", "HMAC-SHA256")
-	req.Header.Set("sign", Sign(c.ID, c.Secret, token, t, http.MethodGet, path, q, nil))
+	req.Header.Set("sign", Sign(c.ID, c.Secret, token, t, method, path, q, body))
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return err
 	}
@@ -191,7 +221,7 @@ func (c *Client) do(ctx context.Context, path string, q url.Values, withToken bo
 		Msg     string          `json:"msg"`
 		Result  json.RawMessage `json:"result"`
 	}
-	if err := json.Unmarshal(body, &env); err != nil {
+	if err := json.Unmarshal(respBody, &env); err != nil {
 		return fmt.Errorf("tuya %s: HTTP %d: oväntat svar", path, resp.StatusCode)
 	}
 	if !env.Success {

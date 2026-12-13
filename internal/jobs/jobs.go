@@ -88,6 +88,12 @@ func (r *Runner) SyncNow(ctx context.Context) (plugsync.Report, error) {
 	for _, rn := range rep.SensorsRenamed {
 		r.Log.Printf(" Sensor %d bytte namn i Tuya-appen: %s → %s", rn.ID, rn.From, rn.To)
 	}
+	for _, x := range rep.IRDevicesAdded {
+		r.Log.Printf(" Ny IR-apparat från Tuya-appen: %s (%s)", x.Name, cmpOr(x.Product, x.Category))
+	}
+	for _, rn := range rep.IRDevicesRenamed {
+		r.Log.Printf(" IR-apparat %d bytte namn i Tuya-appen: %s → %s", rn.ID, rn.From, rn.To)
+	}
 	if len(rep.SensorsAdded) > 0 && r.Sensors != nil && r.SensorEvery > 0 {
 		go r.Sensors.Poll(ctx) // first reading right away instead of at the next interval
 	}
