@@ -93,6 +93,8 @@ func TestSkillGroups(t *testing.T) {
 			"Turned Kontor on", true, "Kontor", true},
 		{"partly failed", &fakeGroups{res: GroupResult{Name: "TV", OK: 2, Failed: []string{"TV Backlight 3 Lite"}}}, groupIntent(IntentGroupOn, Slot{Value: "tv"}),
 			"Turned TV on, but TV Backlight 3 Lite didn't answer", true, "tv", true},
+		{"retrying", &fakeGroups{res: GroupResult{Name: "Vardagsrum", OK: 5, Failed: []string{"Vardagsrum - Vitrinskåp"}, Retrying: true}}, groupIntent(IntentGroupOff, Slot{Value: "living room"}),
+			"Turned Vardagsrum off, but Vardagsrum - Vitrinskåp didn't answer. I'll keep trying for a few minutes", true, "living room", false},
 		{"two failed", &fakeGroups{res: GroupResult{Name: "TV", OK: 1, Failed: []string{"Apple TV", "LG"}}}, groupIntent(IntentGroupOn, Slot{Value: "tv"}),
 			"Turned TV on, but Apple TV and LG didn't answer", true, "tv", true},
 		{"many failed", &fakeGroups{res: GroupResult{Name: "Vardagsrum", OK: 1, Failed: []string{"a", "b", "c", "d"}}}, groupIntent(IntentGroupOff, Slot{Value: "living room"}),

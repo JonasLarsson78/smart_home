@@ -97,7 +97,7 @@ func TestRetryLater(t *testing.T) {
 	r := retryRunner(ev, &out)
 	dev := &sleepyDev{fails: 2}
 	m := control.Member{ID: 1, Name: "Kontor", Plug: plugs.New(1, "Kontor", dev)}
-	r.retryLater(context.Background(), []control.Member{m}, plugs.ActionOn, control.Origin{Source: control.SourceSchedule}, "schema 1")
+	r.RetryLater(context.Background(), []control.Member{m}, plugs.ActionOn, control.Origin{Source: control.SourceSchedule}, "schema 1")
 	if !dev.on {
 		t.Fatalf("not switched on; log:\n%s", out.String())
 	}
@@ -109,7 +109,7 @@ func TestRetryLater(t *testing.T) {
 	out.Reset()
 	dev = &sleepyDev{fails: 1000}
 	m.Plug = plugs.New(1, "Kontor", dev)
-	r.retryLater(context.Background(), []control.Member{m}, plugs.ActionOn, control.Origin{Source: control.SourceSchedule}, "schema 1")
+	r.RetryLater(context.Background(), []control.Member{m}, plugs.ActionOn, control.Origin{Source: control.SourceSchedule}, "schema 1")
 	if dev.on || !strings.Contains(out.String(), "ger upp") {
 		t.Fatalf("on=%v; log:\n%s", dev.on, out.String())
 	}
@@ -126,7 +126,7 @@ func TestRetryLaterLeavesPlugSwitchedByOthers(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		r.retryLater(context.Background(), []control.Member{m}, plugs.ActionOn, control.Origin{Source: control.SourceSchedule}, "schema 1")
+		r.RetryLater(context.Background(), []control.Member{m}, plugs.ActionOn, control.Origin{Source: control.SourceSchedule}, "schema 1")
 		close(done)
 	}()
 	time.Sleep(20 * time.Millisecond)
@@ -196,5 +196,36 @@ func TestSyncNowShared(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if n := cloud.calls.Load(); n != 1 {
 		t.Fatalf("syncs after SyncSoon = %d, want 1", n)
+	}
+}
+
+func TestRetryLaterNewerCommandTakesOver(t *testing.T) {
+	ev := &eventLog{}
+	var out bytes.Buffer
+	r := retryRunner(ev, &out)
+	dev := &sleepyDev{fails: 4}
+	m := control.Member{ID: 1, Name: "Vitrinskåp", Plug: plugs.New(1, "Vitrinskåp", dev)}
+	o := control.Origin{Source: control.SourceAlexa}
+
+	// "on" fails and is retried; then "off" fails too and is retried.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		r.RetryLater(context.Background(), []control.Member{m}, plugs.ActionOn, o, "Alexa on")
+	}()
+	time.Sleep(5 * time.Millisecond)
+	go func() {
+		defer wg.Done()
+		r.RetryLater(context.Background(), []control.Member{m}, plugs.ActionOff, o, "Alexa off")
+	}()
+	wg.Wait()
+
+	if dev.on || !strings.Contains(out.String(), "Alexa on: ett nyare kommando försöker nu med Vitrinskåp") ||
+		strings.Contains(out.String(), "Alexa on: Vitrinskåp → on") {
+		t.Fatalf("on=%v; log:\n%s", dev.on, out.String())
+	}
+	if len(r.retryOwner) != 0 {
+		t.Errorf("owners left: %v", r.retryOwner)
 	}
 }

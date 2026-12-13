@@ -51,6 +51,10 @@ type Runner struct {
 
 	events func(ctx context.Context, plugID, limit int) ([]store.Event, error) // replaces Store.ListEvents in tests
 
+	retryMu    sync.Mutex
+	retryOwner map[string]uint64 // member → the retry that is trying it now
+	retrySeq   uint64
+
 	syncMu     sync.Mutex
 	syncing    *syncCall // the sync in progress, nil if none
 	lastSyncAt time.Time // when the last sync started
@@ -385,15 +389,15 @@ func (r *Runner) run(ctx context.Context, j job, action string, src control.Sour
 		for i, res := range results {
 			if !res.OK {
 				failed = append(failed, res.Name+": "+res.Error)
-				if m := j.members[i]; !m.IsIR() && (m.Plug != nil || m.IsLight()) {
-					retry = append(retry, m) // IR keys aren't pressed again: they may not be idempotent
+				if m := j.members[i]; m.Retryable() {
+					retry = append(retry, m)
 				}
 			}
 		}
 		if len(failed) > 0 {
 			r.Log.Printf(" %s: %s %s – %d av %d misslyckades: %s", what, j.group.Name, a, len(failed), len(results), strings.Join(failed, "; "))
 			if ra, ok := resolvedAction(a, results); ok && len(retry) > 0 {
-				go r.retryLater(outer, retry, ra, o, what)
+				go r.RetryLater(outer, retry, ra, o, what)
 			}
 			return
 		}
@@ -410,7 +414,7 @@ func (r *Runner) run(ctx context.Context, j job, action string, src control.Sour
 	if _, err := r.Controller.Run(ctx, j.plug, a, control.Origin{Source: src}); err != nil { // Run records the event
 		r.Log.Printf(" %s: %s %s misslyckades: %v", what, j.plug.Name, a, err)
 		if a != plugs.ActionToggle { // a toggle can't be repeated safely: its target is unknown
-			go r.retryLater(outer, []control.Member{{ID: j.plug.Num, Name: j.plug.Name, Plug: j.plug}}, a, control.Origin{Source: src}, what)
+			go r.RetryLater(outer, []control.Member{{ID: j.plug.Num, Name: j.plug.Name, Plug: j.plug}}, a, control.Origin{Source: src}, what)
 		}
 		return
 	}
@@ -474,10 +478,12 @@ func resolvedAction(a plugs.Action, results []control.Result) (plugs.Action, boo
 	return a, false
 }
 
-// retryLater tries members that failed again every RetryEvery, for at most RetryFor. A plug
+// RetryLater tries members that failed again every RetryEvery, for at most RetryFor. A plug
 // that has been switched by something else since (the app, another schedule) is left alone,
-// so an old schedule doesn't undo what someone just did.
-func (r *Runner) retryLater(ctx context.Context, members []control.Member, a plugs.Action, o control.Origin, what string) {
+// so an old schedule doesn't undo what someone just did; so is a member a newer retry has
+// taken over (e.g. "on" and then "off" with Alexa while a plug is offline). Used by schedules,
+// timers and Alexa; ctx should outlive the request that failed.
+func (r *Runner) RetryLater(ctx context.Context, members []control.Member, a plugs.Action, o control.Origin, what string) {
 	every, total := r.RetryEvery, r.RetryFor
 	if every <= 0 {
 		every = 30 * time.Second
@@ -491,6 +497,8 @@ func (r *Runner) retryLater(ctx context.Context, members []control.Member, a plu
 			baseline[m.ID] = r.latestEventID(ctx, m.ID)
 		}
 	}
+	mine := r.claimRetry(members)
+	defer r.releaseRetry(mine)
 	start := time.Now()
 	r.Log.Printf(" %s: försöker igen med %s var %s i upp till %s", what, memberNames(members), every, total)
 	for {
@@ -501,6 +509,10 @@ func (r *Runner) retryLater(ctx context.Context, members []control.Member, a plu
 		}
 		var left []control.Member
 		for _, m := range members {
+			if !r.ownsRetry(m, mine) {
+				r.Log.Printf(" %s: ett nyare kommando försöker nu med %s – slutar", what, m.Name)
+				continue
+			}
 			if m.Plug != nil && r.switchedSince(ctx, m.ID, baseline[m.ID]) {
 				r.Log.Printf(" %s: %s har styrts av något annat sedan – försöker inte igen", what, m.Name)
 				continue
@@ -528,6 +540,45 @@ func (r *Runner) retryLater(ctx context.Context, members []control.Member, a plu
 		if time.Since(start)+every > total {
 			r.Log.Printf(" %s: ger upp – %s svarar fortfarande inte", what, memberNames(members))
 			return
+		}
+	}
+}
+
+// retryKey identifies a member across retries: plugs and lights have separate ids.
+func retryKey(m control.Member) string {
+	if m.IsLight() {
+		return fmt.Sprintf("light:%d", m.ID)
+	}
+	return fmt.Sprintf("plug:%d", m.ID)
+}
+
+// claimRetry makes a new retry the owner of its members; an older retry of the same member
+// stops trying it.
+func (r *Runner) claimRetry(members []control.Member) uint64 {
+	r.retryMu.Lock()
+	defer r.retryMu.Unlock()
+	if r.retryOwner == nil {
+		r.retryOwner = map[string]uint64{}
+	}
+	r.retrySeq++
+	for _, m := range members {
+		r.retryOwner[retryKey(m)] = r.retrySeq
+	}
+	return r.retrySeq
+}
+
+func (r *Runner) ownsRetry(m control.Member, id uint64) bool {
+	r.retryMu.Lock()
+	defer r.retryMu.Unlock()
+	return r.retryOwner[retryKey(m)] == id
+}
+
+func (r *Runner) releaseRetry(id uint64) {
+	r.retryMu.Lock()
+	defer r.retryMu.Unlock()
+	for k, v := range r.retryOwner {
+		if v == id {
+			delete(r.retryOwner, k)
 		}
 	}
 }

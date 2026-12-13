@@ -40,6 +40,8 @@ type GroupResult struct {
 	Name   string   // the group's name as stored
 	OK     int      // plugs, IR devices and lights that switched
 	Failed []string // names of those that didn't answer or can't be used yet
+	// Retrying is set when some of them are tried again in the background.
+	Retrying bool
 }
 
 // GroupSwitcher turns everything in a group, found by name, on or off.
@@ -132,12 +134,20 @@ func (s Skill) switchGroup(ctx context.Context, name string, on bool) string {
 	case res.OK == 0 && len(res.Failed) == 0:
 		return fmt.Sprintf("%s has nothing to switch", res.Name)
 	case res.OK == 0:
-		return fmt.Sprintf("Sorry, nothing in %s answered", res.Name)
+		return fmt.Sprintf("Sorry, nothing in %s answered", res.Name) + retrying(res)
 	case len(res.Failed) > 0:
-		return fmt.Sprintf("Turned %s %s, but %s didn't answer", res.Name, state, spokenList(res.Failed))
+		return fmt.Sprintf("Turned %s %s, but %s didn't answer", res.Name, state, spokenList(res.Failed)) + retrying(res)
 	default:
 		return fmt.Sprintf("Turned %s %s", res.Name, state)
 	}
+}
+
+// retrying is added to the answer when failed members are tried again.
+func retrying(res GroupResult) string {
+	if res.Retrying {
+		return ". I'll keep trying for a few minutes"
+	}
+	return ""
 }
 
 // spokenList names a few devices ("A", "A and B", "A, B and C"), or counts them when there

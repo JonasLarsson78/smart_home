@@ -128,9 +128,10 @@ oftast i någon minut, ibland upp till 10. API:t hanterar det så här:
 - **Nya försök direkt:** varje anrop provas upp till 3 gånger på några sekunder.
 - **Letar efter uttaget:** slutar ett uttag svara startar en synk direkt (högst en per minut), ifall
   det fått ny IP-adress. Loggen säger *"Uttag 1 (Kontor - Fönster) svarar inte – letar efter det på nätverket"*.
-- **Scheman och timers ger inte upp:** uttag som inte svarade provas igen var 30:e sekund i upp till
-  15 minuter. Har uttaget styrts av något annat under tiden (appen, ett annat schema) lämnas det ifred.
-  IR-knappar trycks inte igen.
+- **Scheman, timers och Alexa ger inte upp:** uttag och lampor som inte svarade provas igen var 30:e
+  sekund i upp till 15 minuter. Har uttaget styrts av något annat under tiden (appen, ett annat schema)
+  lämnas det ifred, och ett nyare kommando tar över ett äldre (säger du "on" och sedan "off" till Alexa
+  medan uttaget är borta blir det av). IR-knappar trycks inte igen.
 - **Offline-läge:** `GET /plugs` visar `"online": false` och `"offline_since"` (när det slutade svara);
   felet säger t.ex. *"uttaget svarar inte – offline sedan 20:30"*. I grupper finns `offline_since` per uttag.
 - **Offline även i Tuya-appen:** synken frågar Tuya-molnet först. Är uttaget offline där också har det
@@ -390,8 +391,10 @@ dess namn. Så här ser det ut nu (`GET /api/v1/groups` visar aktuella namn):
 | Utomhus | outside |
 | Vardagsrum | living room |
 
-Svarar inte allt säger Alexa vad som inte svarade, t.ex. "Turned TV on, but TV Backlight 3 Lite didn't answer"
-(fler än tre: "… but 4 devices didn't answer"); loggen visar felet för varje enhet. Hittar hon ingen grupp
+Svarar inte allt säger Alexa vad som inte svarade, t.ex. "Turned Vardagsrum off, but Vardagsrum - Vitrinskåp
+didn't answer. I'll keep trying for a few minutes" (fler än tre: "… but 4 devices didn't answer"); loggen
+visar felet för varje enhet. Uttag och lampor som inte svarade provas igen var 30:e sekund i upp till
+15 minuter, som för scheman – se *När ett uttag inte svarar*. Hittar hon ingen grupp
 säger hon "I couldn't find a group called …" och loggen visar vad hon hörde. Säger du bara *"turn on"*
 frågar hon "Which group?".
 

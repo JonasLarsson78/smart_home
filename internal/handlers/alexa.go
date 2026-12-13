@@ -52,6 +52,9 @@ func (h Alexa) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type AlexaGroups struct {
 	Plugs Plugs
 	Log   *log.Logger // optional; logs which members didn't answer and why
+	// Retry, if set, tries plugs and lights that didn't answer again in the background (like
+	// schedules do). It must not block, and must not use the request's context.
+	Retry func(members []control.Member, a plugs.Action, o control.Origin, what string)
 }
 
 // SetGroup finds the group by its Alexa name, or else its name, ignoring case, extra spaces
@@ -75,7 +78,12 @@ func (a AlexaGroups) SetGroup(ctx context.Context, name string, on bool) (alexa.
 		act = plugs.ActionOn
 	}
 	res := alexa.GroupResult{Name: g.Name}
-	for _, r := range a.Plugs.Control.RunGroup(ctx, members, act, control.Origin{Source: control.SourceAlexa, GroupID: &g.ID}) {
+	o := control.Origin{Source: control.SourceAlexa, GroupID: &g.ID}
+	var retry []control.Member
+	for i, r := range a.Plugs.Control.RunGroup(ctx, members, act, o) {
+		if !r.OK && members[i].Retryable() {
+			retry = append(retry, members[i])
+		}
 		switch {
 		case r.OK:
 			res.OK++
@@ -86,6 +94,10 @@ func (a AlexaGroups) SetGroup(ctx context.Context, name string, on bool) (alexa.
 			res.Failed = append(res.Failed, r.Name)
 			a.logf(" Alexa: %s %s – %s (%s) svarade inte: %s", g.Name, act, r.Name, memberKind(r), r.Error)
 		}
+	}
+	if len(retry) > 0 && a.Retry != nil {
+		a.Retry(retry, act, o, "Alexa "+g.Name+" "+string(act))
+		res.Retrying = true
 	}
 	return res, nil
 }

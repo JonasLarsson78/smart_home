@@ -226,6 +226,10 @@ func (m Member) IsIR() bool { return m.IRDeviceID != "" }
 // IsLight reports whether the member is a light.
 func (m Member) IsLight() bool { return m.LightDevice != "" }
 
+// Retryable reports whether a member that failed may be tried again later: plugs and lights,
+// which are set to a state. IR keys aren't pressed again: they may not be idempotent.
+func (m Member) Retryable() bool { return !m.IsIR() && (m.Plug != nil || m.IsLight()) }
+
 // RunGroup performs the action on all members: plugs and lights in parallel, IR devices one at
 // a time in order (one blaster sends one code at a time), all at once. Toggle is decided for
 // the group as a whole: if any plug or light is on, all are switched off; otherwise all are
