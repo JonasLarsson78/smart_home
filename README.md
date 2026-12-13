@@ -169,7 +169,8 @@ docker stop mysql-test
 ## Routes
 
 Alla routes ligger under **`/api/v1`** – sökvägarna nedan är relativa till det, t.ex. `GET /api/v1/plugs`.
-Undantagen är `/healthz` och `POST /alexa`, som ligger direkt på roten. Alla utom `/healthz`, `/alexa` och `/auth/login` kräver
+Undantagen är `/healthz` och `POST /alexa`, som ligger direkt på roten (`/alexa` finns också som `/api/v1/alexa`).
+Alla utom `/healthz`, `/alexa`, `/api/v1/alexa` och `/auth/login` kräver
 `Authorization: Bearer <api-nyckel eller inloggningstoken>`.
 `{id}` är uttagets nummer eller namn. Gamla sökvägar utan `/api/v1` ger 404 med en hänvisning till den nya.
 
@@ -232,8 +233,8 @@ Alla scheman visar `next_run`.
 
 ## Alexa
 
-`POST /alexa` är endpointen för en egen Alexa-skill (Custom model, "Provision your own"). Den ligger
-utanför `/api/v1` och kräver ingen API-nyckel – Alexa kan inte skicka en. I stället kontrolleras
+`POST /alexa` (och samma sak på `POST /api/v1/alexa`, för reverse proxyn) är endpointen för en egen
+Alexa-skill (Custom model, "Provision your own"). Den kräver ingen API-nyckel – Alexa kan inte skicka en. I stället kontrolleras
 varje anrop enligt Amazons krav: certifikatadressen (`SignatureCertChainUrl`), certifikatkedjan
 (giltighet, SAN `echo-api.amazon.com`, betrodd rot), signaturen (`Signature-256`) mot den råa bodyn,
 att tidsstämpeln är högst 150 s gammal och att skill-id:t stämmer med `ALEXA_SKILL_ID`.
@@ -290,32 +291,21 @@ certificate from a trusted certificate authority"*.
 ### Publikt via aaPanel (nginx)
 
 aaPanels nginx tar emot port 443 och har Let's Encrypt-certifikatet. `https://engelskagangen.ddns.net/`
-går till dev-sidan som vanligt, och allt under `/api/v1/` skickas vidare till containern på port 8081.
-I aaPanel: *Website* → sajten → *Config*, och lägg in före de andra `location`-blocken i `server { ... }`:
+går till dev-sidan som vanligt, och allt under `/api/v1` skickas vidare till containern på port 8081 –
+även Alexa (`/api/v1/alexa`). I aaPanel, *Website* → sajten:
 
-```nginx
-# Alexa: /api/v1/alexa -> /alexa i API:t (ingen API-nyckel, Amazons signatur kontrolleras i stället)
-location = /api/v1/alexa {
-    proxy_pass https://127.0.0.1:8081/alexa;
-    proxy_ssl_verify off;              # API:t har ett självsignerat certifikat; trafiken stannar på datorn
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_read_timeout 30s;
-}
+1. **SSL** → *Let's Encrypt* → bocka i domänen → *Apply* (port 80 i routern måste gå till servern),
+   slå sedan på *Force HTTPS*.
+2. **Reverse proxy** → *Add reverse proxy*:
+   - *Proxy name*: `go_api`
+   - *Proxy directory*: `/api/v1`
+   - *Target URL*: `https://127.0.0.1:8081`
+   - *Sent domain*: `$host`
+   - Spara. Den längre sökvägen vinner över den befintliga `/api`-regeln (Node-API:t på 9090), som
+     fortfarande får allt annat under `/api`.
 
-# Resten av API:t, sökvägen oförändrad
-location ^~ /api/v1/ {
-    proxy_pass https://127.0.0.1:8081;
-    proxy_ssl_verify off;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_read_timeout 30s;
-}
-```
+Ingen handredigering av konfigurationsfilen behövs. nginx kontrollerar inte API:ts självsignerade
+certifikat, och trafiken stannar på datorn.
 
 API:t litar på `X-Real-IP` bara när anropet kommer från samma dator eller Dockers nät (127.0.0.0/8,
 ::1, 172.16.0.0/12), så inloggningsspärren och loggen ser klientens riktiga adress och ingen utifrån

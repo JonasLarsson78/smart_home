@@ -63,10 +63,12 @@ func TestAlexaRoute(t *testing.T) {
 		h.ServeHTTP(rec, httptest.NewRequest("POST", path, strings.NewReader("{}")))
 		return rec.Code
 	}
-	if code := post(Routes(noAuthKeys{}, handlers.Plugs{}, handlers.Auth{}, alexa), "/alexa"); code != 299 {
-		t.Fatalf("POST /alexa without API key: %d, want the Alexa handler", code)
-	}
-	if code := post(Routes(noAuthKeys{}, handlers.Plugs{}, handlers.Auth{}, nil), "/alexa"); code != http.StatusNotFound {
-		t.Fatalf("POST /alexa when Alexa is off: %d, want 404", code)
+	for _, path := range []string{"/alexa", Prefix + "/alexa"} {
+		if code := post(Routes(noAuthKeys{}, handlers.Plugs{}, handlers.Auth{}, alexa), path); code != 299 {
+			t.Fatalf("POST %s without API key: %d, want the Alexa handler", path, code)
+		}
+		if code := post(Routes(noAuthKeys{}, handlers.Plugs{}, handlers.Auth{}, nil), path); code != http.StatusNotFound && code != http.StatusUnauthorized {
+			t.Fatalf("POST %s when Alexa is off: %d, want 404/401", path, code)
+		}
 	}
 }
