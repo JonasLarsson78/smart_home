@@ -43,8 +43,8 @@ func New(addr string, logger *log.Logger, keys auth.KeyStore, p handlers.Plugs, 
 }
 
 // Routes registers every route. All API routes are under Prefix and require
-// "Authorization: Bearer <api key or login token>", except /healthz (for Docker/monitoring,
-// outside Prefix), POST /auth/login and POST /alexa or Prefix+/alexa (verified by Amazon's
+// "Authorization: Bearer <api key or login token>", except /healthz or Prefix+/healthz (for
+// Docker/monitoring), POST /auth/login and POST /alexa or Prefix+/alexa (verified by Amazon's
 // request signature instead, since Alexa can't send an API key).
 func Routes(keys auth.KeyStore, p handlers.Plugs, a handlers.Auth, alexa http.Handler) http.Handler {
 	requireKey := auth.APIKeyAuth(keys)
@@ -55,6 +55,7 @@ func Routes(keys auth.KeyStore, p handlers.Plugs, a handlers.Auth, alexa http.Ha
 	}
 
 	mux.HandleFunc("GET /healthz", handlers.Health)
+	mux.HandleFunc("GET "+Prefix+"/healthz", handlers.Health) // reachable through the /api/v1 proxy
 	mux.HandleFunc("/", notFound)
 	if alexa != nil {
 		mux.Handle("POST /alexa", alexa)

@@ -169,8 +169,8 @@ docker stop mysql-test
 ## Routes
 
 Alla routes ligger under **`/api/v1`** – sökvägarna nedan är relativa till det, t.ex. `GET /api/v1/plugs`.
-Undantagen är `/healthz` och `POST /alexa`, som ligger direkt på roten (`/alexa` finns också som `/api/v1/alexa`).
-Alla utom `/healthz`, `/alexa`, `/api/v1/alexa` och `/auth/login` kräver
+Undantagen är `/healthz` och `POST /alexa`, som ligger direkt på roten (båda finns också under `/api/v1`, för reverse proxyn).
+Alla utom `/healthz`, `/api/v1/healthz`, `/alexa`, `/api/v1/alexa` och `/auth/login` kräver
 `Authorization: Bearer <api-nyckel eller inloggningstoken>`.
 `{id}` är uttagets nummer eller namn. Gamla sökvägar utan `/api/v1` ger 404 med en hänvisning till den nya.
 
@@ -180,7 +180,7 @@ collectionen exporteras – och stäng av *SSL certificate verification* (själv
 
 | Metod  | Path                          | Beskrivning                                           |
 |--------|-------------------------------|-------------------------------------------------------|
-| GET    | `/healthz`                    | Health check (öppen, **utan** `/api/v1`)              |
+| GET    | `/healthz`                    | Health check (öppen, även som `/api/v1/healthz`)      |
 | POST   | `/auth/login`                 | `{"email":"...","password":"..."}` → `{"token","expires_at","user"}` (ingen nyckel krävs) |
 | POST   | `/auth/logout`                | Loggar ut token i anropet                             |
 | GET    | `/auth/me`                    | Vem token tillhör (användare eller API-nyckel)        |

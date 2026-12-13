@@ -33,8 +33,10 @@ func TestRoutesUnderPrefix(t *testing.T) {
 	if code, body := call("/api/v1/hello?name=Test", true); code != 200 || !strings.Contains(body, "Hello, Test!") {
 		t.Fatalf("/api/v1/hello: %d %s", code, body)
 	}
-	if code, _ := call("/healthz", false); code != 200 {
-		t.Fatalf("/healthz: %d", code)
+	for _, path := range []string{"/healthz", Prefix + "/healthz"} {
+		if code, _ := call(path, false); code != 200 {
+			t.Fatalf("%s: %d", path, code)
+		}
 	}
 
 	// Old path: 404 that points to the new one.
