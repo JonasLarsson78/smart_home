@@ -144,6 +144,29 @@ curl -k -H "Authorization: Bearer sk_..." https://localhost:8081/api/v1/plugs
 curl -k -H "Authorization: Bearer sk_..." -X POST https://localhost:8081/api/v1/plugs/1/toggle
 ```
 
+Så här ser det ut när uttag 2 är offline även i Tuya-appen och uttag 3 bara har slutat svara
+(`GET /plugs`, förkortat):
+
+```json
+[
+  {"id": 1, "name": "Kontor - Fönster", "online": true, "offline_since": null, "on": true, "power_w": 12.4},
+  {"id": 2, "name": "Sovrum - Jonas", "online": false, "offline_since": "2026-12-13T20:54:40+01:00",
+   "offline_in_app": true, "on": null, "error": "offline även i Tuya-appen – kontrollera ström och Wi-Fi"},
+  {"id": 3, "name": "Sovrum - Fönster", "online": false, "offline_since": "2026-12-13T21:02:11+01:00",
+   "on": null, "error": "svarar inte"}
+]
+```
+
+Att styra ett uttag som inte svarar ger `502`:
+
+```json
+{"error": "uttaget är offline sedan 20:54, även i Tuya-appen – kontrollera att det har ström och Wi-Fi"}
+```
+
+En grupp där bara en del svarar ger `200` med ett resultat per uttag (`502` om inget svarade).
+`POST /plugs/sync` listar uttag som är offline i appen under `"offline"`. Alla exempel finns som
+*Examples* i Postman-collectionen.
+
 ## Sensorer (termometrar)
 
 Termometrar i Tuya-/Smart Life-appen (kategori `wsdcg`) läggs till av samma synk som uttagen, och
@@ -195,7 +218,9 @@ Alla utom `/healthz`, `/api/v1/healthz`, `/alexa`, `/api/v1/alexa` och `/auth/lo
 `Authorization: Bearer <api-nyckel eller inloggningstoken>`.
 `{id}` är uttagets nummer eller namn. Gamla sökvägar utan `/api/v1` ger 404 med en hänvisning till den nya.
 
-**Postman:** importera `postman/smart_home.postman_collection.json` (alla routes med exempel). Sätt
+**Postman:** importera `postman/smart_home.postman_collection.json` (alla routes med exempel; under
+*Examples* finns svar för uttag som är offline – se *När ett uttag inte svarar*). Har du importerat den
+tidigare: importera igen för att få de nya exemplen. Sätt
 collection-variabeln `apiKey` till din nyckel – helst som *Current value*, så följer den inte med om
 collectionen exporteras – och stäng av *SSL certificate verification* (självsignerat certifikat).
 
