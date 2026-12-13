@@ -185,15 +185,24 @@ func decodeFrame(f frame, key []byte, trailer int) ([]byte, error) {
 			p = p[4:]
 		}
 	}
-	p = stripVersionHeader(p) // 3.3 puts the header outside the encryption
-	if len(p) == 0 || p[0] == '{' || key == nil {
-		return p, nil // empty ack or plaintext
+	if len(p)%16 == 15 {
+		p = stripVersionHeader(p) // 3.3 puts the 15-byte header outside the encryption
 	}
-	pt, err := ecbDecrypt(key, p)
-	if err != nil {
-		return nil, err
+	if len(p) == 0 || key == nil {
+		return p, nil // empty ack, or no key to decrypt with
 	}
-	return stripVersionHeader(pt), nil // 3.4 puts it inside
+	// Try to decrypt first: encrypted data starts with '{' about once in 256 messages, so
+	// that alone doesn't make it plaintext. Plaintext (a few devices answer errors in plain
+	// JSON) is what doesn't decrypt.
+	if len(p)%16 == 0 {
+		if pt, err := ecbDecrypt(key, p); err == nil {
+			return stripVersionHeader(pt), nil // 3.4 puts the header inside
+		}
+	}
+	if p[0] == '{' {
+		return p, nil
+	}
+	return nil, ErrBadKey
 }
 
 func stripRetcode(p []byte) []byte {

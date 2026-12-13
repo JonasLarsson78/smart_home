@@ -57,6 +57,11 @@ type Syncer struct {
 	// don't compete for the device's few connection slots.
 	Reachable func(ctx context.Context, deviceID string) bool
 
+	// CloudOnline, if set, gets whether each plug is online according to the Tuya cloud
+	// (device id → online) as soon as the device list has been fetched, before the slow part
+	// of the sync. The API uses it to give up quickly on plugs that are off the Wi-Fi.
+	CloudOnline func(online map[string]bool)
+
 	Progress func(format string, args ...any) // optional, for the setup command
 
 	mu sync.Mutex // one sync at a time
@@ -73,6 +78,7 @@ type Report struct {
 	Updated  []store.Plug `json:"updated,omitempty"`   // new IP address, version or key
 	Renamed  []Rename     `json:"renamed,omitempty"`   // plugs that took a new name from the app
 	NotFound []string     `json:"not_found,omitempty"` // names of plugs not found on the network
+	Offline  []string     `json:"offline,omitempty"`   // names of plugs offline in the Tuya app too (not looked for)
 	Skipped  []string     `json:"skipped,omitempty"`   // devices that are neither plugs nor sensors
 
 	Sensors        int            `json:"sensors"`                   // sensors in the Tuya account
@@ -121,6 +127,13 @@ func (s *Syncer) Sync(ctx context.Context) (Report, error) {
 	rep.IRDevices = len(irDevs)
 	rep.Plugs = len(cloud)
 	s.progress("  %d uttag i kontot", len(cloud))
+	if s.CloudOnline != nil {
+		online := make(map[string]bool, len(cloud))
+		for _, d := range cloud {
+			online[d.ID] = d.Online
+		}
+		s.CloudOnline(online)
+	}
 
 	existing, err := s.Store.ListPlugs(ctx)
 	if err != nil {
@@ -142,6 +155,9 @@ func (s *Syncer) Sync(ctx context.Context) (Report, error) {
 			taken[p.IP] = true
 			continue
 		}
+		if !d.Online {
+			continue // off the Wi-Fi (no power?): it isn't on the network to be found
+		}
 		missing = append(missing, d)
 	}
 
@@ -154,7 +170,11 @@ func (s *Syncer) Sync(ctx context.Context) (Report, error) {
 	for _, d := range cloud {
 		loc, ok := found[d.ID]
 		p, isKnown := known[d.ID]
-		if !ok {
+		switch {
+		case ok:
+		case !d.Online:
+			rep.Offline = append(rep.Offline, d.Name)
+		default:
 			rep.NotFound = append(rep.NotFound, d.Name)
 		}
 		// The name follows the app unless it has been changed via the API.

@@ -18,6 +18,10 @@ import (
 	"time"
 )
 
+// ErrUnreachable is wrapped by errors where the device didn't answer at all (no connection,
+// or no reply in time) – as opposed to a wrong key or version.
+var ErrUnreachable = errors.New("uttaget svarar inte")
+
 // Port is the TCP port Tuya devices listen on.
 const Port = "6668"
 
@@ -30,7 +34,10 @@ type Device struct {
 	Key     string // local key, 16 characters
 	IP      string
 	Version string        // "3.3", "3.4" or "3.5"
-	Timeout time.Duration // per operation, default 5s
+	Timeout time.Duration // per attempt, default 5s
+	// Retries is how many extra attempts are made when the device doesn't answer (0 = none).
+	// Wi-Fi plugs often miss a connection while they sleep or reconnect to the Wi-Fi.
+	Retries int
 
 	// Devices handle very few simultaneous connections, so talk to each one at a time.
 	mu sync.Mutex
@@ -77,10 +84,34 @@ func (d *Device) Set(ctx context.Context, dps map[string]any) (map[string]any, e
 	return status, err
 }
 
+// retryPause is the pause before attempt n+1 (n counted from 1).
+func retryPause(n int) time.Duration { return time.Duration(n) * 400 * time.Millisecond }
+
+// do runs fn on a new connection, retrying up to d.Retries times while time is left in ctx.
+// Every error is retried: a busy device also just closes the connection. A retried set is
+// harmless, since it sets a value rather than flipping it.
 func (d *Device) do(ctx context.Context, fn func(*conn) error) error {
 	if err := d.Validate(); err != nil {
 		return err
 	}
+	for n := 1; ; n++ {
+		err := d.once(ctx, fn)
+		if err == nil || n > d.Retries || ctx.Err() != nil {
+			return err
+		}
+		pause := retryPause(n)
+		if dl, ok := ctx.Deadline(); ok && time.Until(dl) < pause+time.Second {
+			return err // no time left for a real attempt
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(pause):
+		}
+	}
+}
+
+func (d *Device) once(ctx context.Context, fn func(*conn) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -94,7 +125,7 @@ func (d *Device) do(ctx context.Context, fn func(*conn) error) error {
 	var dialer net.Dialer
 	nc, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(d.IP, cmpOr(d.port, Port)))
 	if err != nil {
-		return fmt.Errorf("kunde inte ansluta till uttaget på %s: %w", d.IP, err)
+		return fmt.Errorf("%w: kunde inte ansluta till %s (%w)", ErrUnreachable, d.IP, err)
 	}
 	defer nc.Close()
 	deadline, _ := ctx.Deadline()
@@ -104,7 +135,7 @@ func (d *Device) do(ctx context.Context, fn func(*conn) error) error {
 	if err := c.run(fn); err != nil {
 		var ne net.Error
 		if errors.As(err, &ne) && ne.Timeout() {
-			return fmt.Errorf("uttaget på %s svarade inte i tid (fel protokollversion?)", d.IP)
+			return fmt.Errorf("%w i tid på %s (offline, eller fel protokollversion?)", ErrUnreachable, d.IP)
 		}
 		return err
 	}

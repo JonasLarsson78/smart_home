@@ -188,6 +188,8 @@ type Result struct {
 	OK    bool     `json:"ok"`
 	On    *bool    `json:"on,omitempty"`
 	Error string   `json:"error,omitempty"`
+	// OfflineSince is when a plug stopped answering, if that's why it failed.
+	OfflineSince *time.Time `json:"offline_since,omitempty"`
 }
 
 // Member is a plug, an IR device or a light in a group. For a plug, Plug is nil if it couldn't
@@ -263,7 +265,7 @@ func (c *Controller) RunGroup(ctx context.Context, members []Member, a plugs.Act
 			defer wg.Done()
 			s, err := c.Run(ctx, m.Plug, a, o)
 			if err != nil {
-				results[i].Error = err.Error()
+				results[i].Error, results[i].OfflineSince = err.Error(), m.Plug.OfflineSince()
 				return
 			}
 			results[i].OK, results[i].On = true, &s.On
@@ -350,7 +352,7 @@ func (c *Controller) Statuses(ctx context.Context, members []Member) []Result {
 		case m.Plug == nil:
 			out[i].Error = "uttaget kan inte användas än – kontrollera ip och version"
 		case st[i] == nil:
-			out[i].Error = "svarar inte"
+			out[i].Error, out[i].OfflineSince = "svarar inte", m.Plug.OfflineSince()
 		default:
 			out[i].OK, out[i].On = true, &st[i].On
 		}

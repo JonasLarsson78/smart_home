@@ -34,6 +34,37 @@ type Plugs struct {
 	Place        *sun.Location // for sunrise/sunset schedules; nil if LATITUDE/LONGITUDE aren't set
 }
 
+// offlineWait is how long lists wait for a plug that is already known to be offline: one
+// short attempt instead of the retries, so a list doesn't take 8 s every time.
+const offlineWait = 3 * time.Second
+
+// quickStatus reads a plug for a list.
+func quickStatus(ctx context.Context, p *plugs.Plug) (plugs.Status, error) {
+	if p.OfflineSince() != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, offlineWait)
+		defer cancel()
+	}
+	return p.Status(ctx)
+}
+
+// offlineText is the error shown in lists for a plug that didn't answer.
+func offlineText(p *plugs.Plug) string {
+	if p.OfflineInApp() {
+		return "offline även i Tuya-appen – kontrollera ström och Wi-Fi"
+	}
+	return "svarar inte"
+}
+
+// inLoc returns t in loc, or nil.
+func inLoc(t *time.Time, loc *time.Location) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := t.In(loc)
+	return &v
+}
+
 func (h Plugs) loc() *time.Location {
 	if h.Loc != nil {
 		return h.Loc
@@ -46,9 +77,12 @@ func (h Plugs) loc() *time.Location {
 // plugListItem is one plug in GET /plugs, with its current state.
 type plugListItem struct {
 	*plugs.Plug
-	On     *bool    `json:"on"` // null if the plug didn't answer
-	PowerW *float64 `json:"power_w,omitempty"`
-	Error  string   `json:"error,omitempty"`
+	Online       bool       `json:"online"`
+	OfflineSince *time.Time `json:"offline_since"`            // when it stopped answering; null while online
+	OfflineInApp bool       `json:"offline_in_app,omitempty"` // the Tuya app says it's offline too (no power/Wi-Fi)
+	On           *bool      `json:"on"`                       // null if the plug didn't answer
+	PowerW       *float64   `json:"power_w,omitempty"`
+	Error        string     `json:"error,omitempty"`
 }
 
 // List handles GET /plugs. All plugs are asked for their state in parallel.
@@ -63,15 +97,20 @@ func (h Plugs) List(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			st, err := p.Status(ctx)
+			st, err := quickStatus(ctx, p)
 			if err != nil {
-				out[i].Error = "svarar inte"
+				out[i].Error = offlineText(p)
 				return
 			}
 			out[i].On, out[i].PowerW = &st.On, st.PowerW
 		}()
 	}
 	wg.Wait()
+	for i, p := range list {
+		out[i].OfflineSince = inLoc(p.OfflineSince(), h.loc())
+		out[i].OfflineInApp = out[i].Error != "" && p.OfflineInApp()
+		out[i].Online = out[i].OfflineSince == nil && out[i].Error == ""
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -105,7 +144,8 @@ func (h Plugs) action(w http.ResponseWriter, r *http.Request, a plugs.Action) {
 	if c, ok := auth.ClientFromContext(r.Context()); ok {
 		client = &c
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	// Long enough for the plug's retries (a Wi-Fi plug that is waking up), within WriteTimeout.
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	status, err := h.Control.Run(ctx, p, a, control.Origin{Source: control.SourceAPI, Client: client})
 	if err != nil {

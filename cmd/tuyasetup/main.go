@@ -79,6 +79,9 @@ func main() {
 	for _, name := range rep.NotFound {
 		fmt.Println(color.Yellow("  ? hittas inte på nätverket: " + name))
 	}
+	for _, name := range rep.Offline {
+		fmt.Println(color.Yellow("  ? offline även i Tuya-appen: " + name))
+	}
 	if len(rep.Added)+len(rep.Updated)+len(rep.Renamed)+len(rep.SensorsAdded)+len(rep.SensorsRenamed) == 0 {
 		fmt.Printf("  inga ändringar – alla %d uttag är redan inlagda\n", rep.Plugs)
 	}
@@ -86,7 +89,7 @@ func main() {
 		fmt.Println("\n(dry-run – inget sparades)")
 		return
 	}
-	if len(rep.NotFound) > 0 {
+	if len(rep.NotFound)+len(rep.Offline) > 0 {
 		fmt.Println(color.Yellow("\nKontrollera att uttagen är strömsatta och anslutna till wifi. De sparas ändå\n" +
 			"och kommer in i API:t automatiskt när de hittas."))
 	}

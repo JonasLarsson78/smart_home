@@ -20,10 +20,11 @@ import (
 )
 
 type groupPlug struct {
-	ID    int    `json:"id"`
-	Name  string `json:"name"`
-	On    *bool  `json:"on,omitempty"`
-	Error string `json:"error,omitempty"`
+	ID           int        `json:"id"`
+	Name         string     `json:"name"`
+	On           *bool      `json:"on,omitempty"`
+	Error        string     `json:"error,omitempty"`
+	OfflineSince *time.Time `json:"offline_since,omitempty"` // GET /groups: when it stopped answering
 }
 
 type groupResponse struct {
@@ -143,8 +144,9 @@ func (h Plugs) Groups(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	type state struct {
-		on  *bool
-		err string
+		on    *bool
+		err   string
+		since *time.Time
 	}
 	states := map[int]*state{}
 	for _, g := range groups {
@@ -162,9 +164,10 @@ func (h Plugs) Groups(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			s, err := p.Status(ctx)
+			s, err := quickStatus(ctx, p)
 			if err != nil {
-				st.err = "svarar inte"
+				st.err = offlineText(p)
+				st.since = inLoc(p.OfflineSince(), h.loc())
 				return
 			}
 			st.on = &s.On
@@ -178,7 +181,7 @@ func (h Plugs) Groups(w http.ResponseWriter, r *http.Request) {
 		for j := range out[i].Plugs {
 			gp := &out[i].Plugs[j]
 			st := states[gp.ID]
-			gp.On, gp.Error = st.on, st.err
+			gp.On, gp.Error, gp.OfflineSince = st.on, st.err, st.since
 			if st.on != nil {
 				anyOn := *st.on || (out[i].On != nil && *out[i].On)
 				out[i].On = &anyOn

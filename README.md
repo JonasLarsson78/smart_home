@@ -116,8 +116,28 @@ Lägg till uttaget i Smart Life-/Tuya-appen – sedan dyker det upp i API:t av s
    - **namnbyten i appen** följer med – men ett namn du satt via `PATCH /plugs/{id}` behålls
 
    Vill du inte vänta: `POST /plugs/sync` eller `npm run setup` (samma sak, med utskrift).
+   Pågår redan en synk väntar anropet på den och får dess resultat.
 
 Själva styrningen går alltid lokalt – molnet används bara för att hitta uttag och deras nycklar.
+
+### När ett uttag inte svarar
+
+Wi-Fi-uttag tappar nätverket en stund ibland (energisparläge, eller när de kopplar upp sig igen) –
+oftast i någon minut, ibland upp till 10. API:t hanterar det så här:
+
+- **Nya försök direkt:** varje anrop provas upp till 3 gånger på några sekunder.
+- **Letar efter uttaget:** slutar ett uttag svara startar en synk direkt (högst en per minut), ifall
+  det fått ny IP-adress. Loggen säger *"Uttag 1 (Kontor - Fönster) svarar inte – letar efter det på nätverket"*.
+- **Scheman och timers ger inte upp:** uttag som inte svarade provas igen var 30:e sekund i upp till
+  15 minuter. Har uttaget styrts av något annat under tiden (appen, ett annat schema) lämnas det ifred.
+  IR-knappar trycks inte igen.
+- **Offline-läge:** `GET /plugs` visar `"online": false` och `"offline_since"` (när det slutade svara);
+  felet säger t.ex. *"uttaget svarar inte – offline sedan 20:30"*. I grupper finns `offline_since` per uttag.
+- **Offline även i Tuya-appen:** synken frågar Tuya-molnet först. Är uttaget offline där också har det
+  tappat Wi-Fi eller strömmen – då letar synken inte efter det på nätverket, och anrop ger upp efter
+  ett kort försök (3 s) med felet *"uttaget är offline sedan 20:30, även i Tuya-appen – kontrollera att
+  det har ström och Wi-Fi"*. `GET /plugs` visar då `"offline_in_app": true`. Synken kollar igen
+  varannan minut tills uttaget är tillbaka.
 
 ```sh
 curl -k -H "Authorization: Bearer sk_..." https://localhost:8081/api/v1/plugs
@@ -186,7 +206,7 @@ collectionen exporteras – och stäng av *SSL certificate verification* (själv
 | POST   | `/auth/logout`                | Loggar ut token i anropet                             |
 | GET    | `/auth/me`                    | Vem token tillhör (användare eller API-nyckel)        |
 | GET    | `/hello?name=...`             | Testa att nyckeln fungerar                            |
-| GET    | `/plugs`                      | Lista uttag med läge (på/av, watt) – frågar alla samtidigt |
+| GET    | `/plugs`                      | Lista uttag med läge (på/av, watt, `online`, `offline_since`) – frågar alla samtidigt |
 | POST   | `/plugs/sync`                 | Hämta nya/flyttade uttag från Tuya-appen nu           |
 | GET    | `/plugs/{id}`                 | Status: på/av (+ watt/volt/mA om uttaget mäter)       |
 | PATCH  | `/plugs/{id}`                 | Ändra `{"name","ip","version"}`                       |

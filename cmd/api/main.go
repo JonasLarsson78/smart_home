@@ -118,6 +118,7 @@ func main() {
 				}
 				return false // not loaded (e.g. no IP yet)
 			},
+			CloudOnline: registry.SetCloudOnline,
 		}
 		runner.SyncEvery = cfg.SyncInterval
 		if cfg.SyncInterval > 0 {
@@ -139,6 +140,13 @@ func main() {
 		runner.Lights = &jobs.LightSync{Govee: gc, Store: st, Log: logger}
 		runner.LightSyncEvery = 10 * time.Minute
 		logger.Printf(" Lampor från Govee-appen hämtas var %s", runner.LightSyncEvery)
+	}
+
+	// A plug that stops answering may have a new IP address (e.g. after a router restart):
+	// look for it right away instead of at the next sync.
+	registry.OnOffline = func(p *plugs.Plug) {
+		logger.Printf(" %s", color.Yellow(fmt.Sprintf("Uttag %d (%s) svarar inte – letar efter det på nätverket", p.Num, p.Name)))
+		runner.SyncSoon(ctx)
 	}
 
 	if err := runner.ReloadPlugs(ctx); err != nil {

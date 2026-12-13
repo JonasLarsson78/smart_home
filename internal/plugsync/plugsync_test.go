@@ -135,8 +135,8 @@ func newSyncer(cloud fakeCloud, st *fakeStore, lan map[string]dev) *Syncer {
 
 func TestSyncAddsNewPlugFromApp(t *testing.T) {
 	cloud := fakeCloud{
-		{ID: "old", Name: "Kontor", LocalKey: "k1", Category: "cz"},
-		{ID: "new", Name: "Sovrum", LocalKey: "k2", Category: "cz"},
+		{ID: "old", Name: "Kontor", LocalKey: "k1", Category: "cz", Online: true},
+		{ID: "new", Name: "Sovrum", LocalKey: "k2", Category: "cz", Online: true},
 		{ID: "cam", Name: "Kamera", LocalKey: "k3", Category: "sp"},
 	}
 	st := &fakeStore{plugs: []store.Plug{{ID: 1, Name: "Kontor", DeviceID: "old", LocalKey: "k1", IP: "10.0.0.80", Version: "3.3"}}}
@@ -165,7 +165,7 @@ func TestSyncAddsNewPlugFromApp(t *testing.T) {
 
 func TestSyncFollowsNewIPAndNewKey(t *testing.T) {
 	// The plug got a new IP from the router, and was re-paired so its key changed too.
-	cloud := fakeCloud{{ID: "p", Name: "Kontor", LocalKey: "new-key", Category: "cz"}}
+	cloud := fakeCloud{{ID: "p", Name: "Kontor", LocalKey: "new-key", Category: "cz", Online: true}}
 	st := &fakeStore{plugs: []store.Plug{{ID: 1, Name: "Mitt namn", AppName: "Kontor", DeviceID: "p", LocalKey: "old-key", IP: "10.0.0.80", Version: "3.3"}}}
 	lan := map[string]dev{"p": {"10.0.0.81", "new-key", "3.3"}}
 
@@ -186,9 +186,9 @@ func TestSyncFollowsNewIPAndNewKey(t *testing.T) {
 
 func TestSyncFollowsRenameInApp(t *testing.T) {
 	cloud := fakeCloud{
-		{ID: "a", Name: "Sovrum - Fönster", LocalKey: "ka", Category: "cz"},
-		{ID: "b", Name: "Hall", LocalKey: "kb", Category: "cz"},
-		{ID: "c", Name: "Kök", LocalKey: "kc", Category: "cz"},
+		{ID: "a", Name: "Sovrum - Fönster", LocalKey: "ka", Category: "cz", Online: true},
+		{ID: "b", Name: "Hall", LocalKey: "kb", Category: "cz", Online: true},
+		{ID: "c", Name: "Kök", LocalKey: "kc", Category: "cz", Online: true},
 	}
 	st := &fakeStore{plugs: []store.Plug{
 		{ID: 1, Name: "Sovrum", AppName: "Sovrum", DeviceID: "a", LocalKey: "ka", IP: "10.0.0.1", Version: "3.3"},
@@ -223,8 +223,8 @@ func TestSyncFollowsRenameInApp(t *testing.T) {
 
 func TestSyncRenameToTakenNameKeepsOldName(t *testing.T) {
 	cloud := fakeCloud{
-		{ID: "a", Name: "Hall", LocalKey: "ka", Category: "cz"},
-		{ID: "b", Name: "Hall", LocalKey: "kb", Category: "cz"},
+		{ID: "a", Name: "Hall", LocalKey: "ka", Category: "cz", Online: true},
+		{ID: "b", Name: "Hall", LocalKey: "kb", Category: "cz", Online: true},
 	}
 	st := &fakeStore{plugs: []store.Plug{
 		{ID: 1, Name: "Hall", AppName: "Hall", DeviceID: "a", LocalKey: "ka", IP: "10.0.0.1", Version: "3.3"},
@@ -241,7 +241,7 @@ func TestSyncRenameToTakenNameKeepsOldName(t *testing.T) {
 }
 
 func TestSyncPlugNotOnNetwork(t *testing.T) {
-	cloud := fakeCloud{{ID: "x", Name: "Hall", LocalKey: "k", Category: "cz"}}
+	cloud := fakeCloud{{ID: "x", Name: "Hall", LocalKey: "k", Category: "cz", Online: true}}
 	st := &fakeStore{}
 	rep, err := newSyncer(cloud, st, map[string]dev{}).Sync(context.Background())
 	if err != nil {
@@ -253,8 +253,57 @@ func TestSyncPlugNotOnNetwork(t *testing.T) {
 	}
 }
 
+func TestSyncOfflineInAppIsNotLookedFor(t *testing.T) {
+	cloud := fakeCloud{
+		{ID: "x", Name: "Hall", LocalKey: "k", Category: "cz"}, // offline in the app
+		{ID: "y", Name: "Kök", LocalKey: "ky", Category: "cz", Online: true},
+	}
+	st := &fakeStore{plugs: []store.Plug{
+		{ID: 1, Name: "Hall", AppName: "Hall", DeviceID: "x", LocalKey: "k", IP: "10.0.0.5", Version: "3.3"},
+		{ID: 2, Name: "Kök", AppName: "Kök", DeviceID: "y", LocalKey: "ky", IP: "10.0.0.6", Version: "3.3"},
+	}}
+	s := newSyncer(cloud, st, map[string]dev{"y": {"10.0.0.6", "ky", "3.3"}})
+	var got map[string]bool
+	s.CloudOnline = func(m map[string]bool) { got = m }
+	tried := map[string]bool{}
+	detect := s.detect
+	s.detect = func(ctx context.Context, id, key, ip string) (string, error) {
+		tried[id] = true
+		return detect(ctx, id, key, ip)
+	}
+	rep, err := s.Sync(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Offline) != 1 || rep.Offline[0] != "Hall" || len(rep.NotFound) != 0 || len(rep.Updated) != 0 {
+		t.Errorf("report = %+v", rep)
+	}
+	if tried["x"] {
+		t.Error("looked for a plug that is offline in the app")
+	}
+	if st.plugs[0].IP != "10.0.0.5" {
+		t.Errorf("offline plug lost its address: %+v", st.plugs[0])
+	}
+	if got["x"] || !got["y"] || len(got) != 2 {
+		t.Errorf("CloudOnline got %v", got)
+	}
+}
+
+func TestSyncOfflineInAppStillAnsweringIsFound(t *testing.T) {
+	// The cloud's flag lags behind: a plug that answers at its address counts as found.
+	cloud := fakeCloud{{ID: "x", Name: "Hall", LocalKey: "k", Category: "cz"}}
+	st := &fakeStore{plugs: []store.Plug{{ID: 1, Name: "Hall", AppName: "Hall", DeviceID: "x", LocalKey: "k", IP: "10.0.0.5", Version: "3.3"}}}
+	rep, err := newSyncer(cloud, st, map[string]dev{"x": {"10.0.0.5", "k", "3.3"}}).Sync(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Offline)+len(rep.NotFound) != 0 {
+		t.Errorf("report = %+v", rep)
+	}
+}
+
 func TestSyncDryRunSavesNothing(t *testing.T) {
-	cloud := fakeCloud{{ID: "new", Name: "Sovrum", LocalKey: "k2", Category: "cz"}}
+	cloud := fakeCloud{{ID: "new", Name: "Sovrum", LocalKey: "k2", Category: "cz", Online: true}}
 	st := &fakeStore{}
 	s := newSyncer(cloud, st, map[string]dev{"new": {"10.0.0.79", "k2", "3.3"}})
 	s.DryRun = true
