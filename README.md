@@ -235,6 +235,40 @@ Alla scheman visar `next_run`.
 
 ## Alexa
 
+### Det här kan du säga
+
+Skillen heter **jonas home** och förstår engelska. Börja med *"Alexa, ask jonas home …"*, eller säg
+*"Alexa, open jonas home"* och sedan bara frasen. I konsolens Test-flik skriver du samma sak utan "Alexa".
+
+| Du säger | Alexa svarar |
+|---|---|
+| *"Alexa, open jonas home"* | "Jonas home is ready. Ask me if your server is online, or to turn a group on or off." |
+| *"Alexa, ask jonas home is the server running"* | "Your server is online" (eller "…is not responding") |
+| *"Alexa, ask jonas home to turn on the office"* | "Turned Kontor on" |
+| *"Alexa, ask jonas home to turn off the office"* | "Turned Kontor off" |
+| *"Alexa, ask jonas home for help"* | hjälptext |
+| *"stop"* / *"cancel"* (när skillen lyssnar) | "Goodbye" |
+
+För grupperna fungerar *turn on {grupp}*, *turn on the {grupp}*, *switch on {grupp}*, *switch {grupp} on*
+och *turn {grupp} on* (och samma sak med *off*). `{grupp}` är gruppens `alexa_name`, eller annars
+dess namn. Så här ser det ut nu (`GET /api/v1/groups` visar aktuella namn):
+
+| Grupp | Säg |
+|---|---|
+| Kök | kitchen |
+| Kontor | office |
+| Sovrum | bedroom |
+| Utomhus | outside |
+| Vardagsrum | living room |
+
+Svarar inte alla uttag säger Alexa t.ex. "Turned Kontor on, but 1 of 2 plugs didn't answer". Hittar hon
+ingen grupp säger hon "I couldn't find a group called …", och säger du bara *"turn on"* frågar hon "Which group?".
+
+Ny grupp: ge den ett engelskt `alexa_name` (`PATCH /groups/{gid}` `{"alexa_name":"garage"}`) – då fungerar
+*"turn on the garage"* direkt, utan ändring i Alexa-konsolen.
+
+### Så fungerar det
+
 `POST /alexa` (och samma sak på `POST /api/v1/alexa`, för reverse proxyn) är endpointen för en egen
 Alexa-skill (Custom model, "Provision your own"). Den kräver ingen API-nyckel – Alexa kan inte skicka en. I stället kontrolleras
 varje anrop enligt Amazons krav: certifikatadressen (`SignatureCertChainUrl`), certifikatkedjan
