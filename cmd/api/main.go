@@ -135,13 +135,21 @@ func main() {
 		warn("Inga uttag i databasen än – lägg till dem i Tuya-/Smart Life-appen, så hämtas de automatiskt")
 	}
 
+	plugsHandler := handlers.Plugs{
+		Registry: registry, Control: controller, Store: st, Reload: runner.ReloadPlugs,
+		Loc: time.Local, PollInterval: cfg.PollInterval, Place: cfg.Place,
+		Sync: runner.SyncNow,
+	}
 	var alexaHandler http.Handler
 	if cfg.AlexaSkillID != "" {
 		alexaHandler = handlers.Alexa{
 			Verifier: &alexa.Verifier{SkillID: cfg.AlexaSkillID, SkipSignature: cfg.AlexaSkipVerify},
-			Skill: alexa.Skill{Status: alexa.StatusFunc(func(ctx context.Context) error {
-				return database.PingContext(ctx) // "online" = the API answers and reaches its database
-			})},
+			Skill: alexa.Skill{
+				Status: alexa.StatusFunc(func(ctx context.Context) error {
+					return database.PingContext(ctx) // "online" = the API answers and reaches its database
+				}),
+				Groups: handlers.AlexaGroups{Plugs: plugsHandler},
+			},
 			Log: logger,
 		}
 		logger.Printf(" Alexa-skill aktiv på POST /alexa")
@@ -150,11 +158,7 @@ func main() {
 		}
 	}
 
-	srv := server.New(":"+cfg.Port, logger, store.Tokens{Store: st}, handlers.Plugs{
-		Registry: registry, Control: controller, Store: st, Reload: runner.ReloadPlugs,
-		Loc: time.Local, PollInterval: cfg.PollInterval, Place: cfg.Place,
-		Sync: runner.SyncNow,
-	}, handlers.Auth{Store: st, Limiter: auth.NewLoginLimiter(10, 15*time.Minute)},
+	srv := server.New(":"+cfg.Port, logger, store.Tokens{Store: st}, plugsHandler, handlers.Auth{Store: st, Limiter: auth.NewLoginLimiter(10, 15*time.Minute)},
 		server.Options{CORSOrigins: cfg.CORSOrigins, Alexa: alexaHandler})
 	if users, err := st.ListUsers(ctx); err == nil {
 		if len(users) == 0 {

@@ -31,6 +31,7 @@ type groupResponse struct {
 	Name      string      `json:"name"`
 	Icon      *string     `json:"icon"`
 	IconColor *string     `json:"icon_color"`
+	AlexaName *string     `json:"alexa_name"`
 	On        *bool       `json:"on,omitempty"` // GET /groups: true if any plug is on
 	Plugs     []groupPlug `json:"plugs"`
 }
@@ -41,6 +42,7 @@ type groupRequest struct {
 	Name      *string `json:"name"`
 	Icon      *string `json:"icon"`
 	IconColor *string `json:"icon_color"` // "#f59e0b" or "#fa0"; "" removes it in PATCH
+	AlexaName *string `json:"alexa_name"` // English name Alexa recognises, e.g. "office"; "" removes it in PATCH
 	Plugs     []any   `json:"plugs"`
 }
 
@@ -71,6 +73,22 @@ func validIcon(w http.ResponseWriter, s *string) (*string, bool) {
 	}
 	return &v, true
 }
+
+// validAlexaName accepts up to 100 characters without control characters, spaces collapsed.
+func validAlexaName(w http.ResponseWriter, s *string) (*string, bool) {
+	if s == nil {
+		return nil, true
+	}
+	v := strings.Join(strings.Fields(*s), " ")
+	if utf8.RuneCountInString(v) > 100 || strings.IndexFunc(v, unicode.IsControl) >= 0 {
+		writeError(w, http.StatusBadRequest, errors.New("alexa_name får vara högst 100 tecken"))
+		return nil, false
+	}
+	return &v, true
+}
+
+// errDuplicateGroup is the 409 for a group name or Alexa name that is already used.
+var errDuplicateGroup = errors.New("det finns redan en grupp med det namnet eller Alexa-namnet")
 
 // Groups handles GET /groups.
 func (h Plugs) Groups(w http.ResponseWriter, r *http.Request) {
@@ -146,10 +164,12 @@ func (h Plugs) GetGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	writeJSON(w, http.StatusOK, map[string]any{"id": g.ID, "name": g.Name, "icon": g.Icon, "icon_color": g.IconColor, "plugs": h.Control.Statuses(ctx, members)})
+	writeJSON(w, http.StatusOK, map[string]any{"id": g.ID, "name": g.Name, "icon": g.Icon, "icon_color": g.IconColor,
+		"alexa_name": g.AlexaName, "plugs": h.Control.Statuses(ctx, members)})
 }
 
-// CreateGroup handles POST /groups {"name":"Kontor","icon":"🖥️","icon_color":"#f59e0b","plugs":[1,2]}.
+// CreateGroup handles POST /groups
+// {"name":"Kontor","icon":"🖥️","icon_color":"#f59e0b","alexa_name":"office","plugs":[1,2]}.
 func (h Plugs) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	var req groupRequest
 	if !decode(w, r, &req) {
@@ -171,13 +191,17 @@ func (h Plugs) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	alexaName, ok := validAlexaName(w, req.AlexaName)
+	if !ok {
+		return
+	}
 	ids, ok := h.resolvePlugs(w, r, req.Plugs)
 	if !ok {
 		return
 	}
-	id, err := h.Store.CreateGroup(r.Context(), name, icon, color, ids)
+	id, err := h.Store.CreateGroup(r.Context(), name, icon, color, alexaName, ids)
 	if errors.Is(err, store.ErrDuplicate) {
-		writeError(w, http.StatusConflict, errors.New("det finns redan en grupp med det namnet"))
+		writeError(w, http.StatusConflict, errDuplicateGroup)
 		return
 	}
 	if err != nil {
@@ -187,8 +211,8 @@ func (h Plugs) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	h.writeGroup(w, r, strconv.Itoa(id), http.StatusCreated)
 }
 
-// UpdateGroup handles PATCH /groups/{gid} {"name":"...","icon":"...","plugs":[...]} – plugs
-// replaces the members, icon "" removes the icon.
+// UpdateGroup handles PATCH /groups/{gid} {"name":"...","icon":"...","alexa_name":"...","plugs":[...]} –
+// plugs replaces the members, "" removes icon, icon_color or alexa_name.
 func (h Plugs) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 	g, ok := h.group(w, r)
 	if !ok {
@@ -211,15 +235,20 @@ func (h Plugs) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 	if req.IconColor, ok = validColor(w, req.IconColor); !ok {
 		return
 	}
+	if req.AlexaName, ok = validAlexaName(w, req.AlexaName); !ok {
+		return
+	}
 	var ids []int
 	if req.Plugs != nil {
 		if ids, ok = h.resolvePlugs(w, r, req.Plugs); !ok {
 			return
 		}
 	}
-	err := h.Store.UpdateGroup(r.Context(), g.ID, store.GroupUpdate{Name: req.Name, Icon: req.Icon, IconColor: req.IconColor, PlugIDs: ids})
+	err := h.Store.UpdateGroup(r.Context(), g.ID, store.GroupUpdate{
+		Name: req.Name, Icon: req.Icon, IconColor: req.IconColor, AlexaName: req.AlexaName, PlugIDs: ids,
+	})
 	if errors.Is(err, store.ErrDuplicate) {
-		writeError(w, http.StatusConflict, errors.New("det finns redan en grupp med det namnet"))
+		writeError(w, http.StatusConflict, errDuplicateGroup)
 		return
 	}
 	if err != nil {
@@ -334,7 +363,7 @@ func (h Plugs) writeGroup(w http.ResponseWriter, r *http.Request, idOrName strin
 }
 
 func toGroupResponse(g store.Group, names map[int]string) groupResponse {
-	resp := groupResponse{ID: g.ID, Name: g.Name, Icon: g.Icon, IconColor: g.IconColor, Plugs: []groupPlug{}}
+	resp := groupResponse{ID: g.ID, Name: g.Name, Icon: g.Icon, IconColor: g.IconColor, AlexaName: g.AlexaName, Plugs: []groupPlug{}}
 	for _, id := range g.PlugIDs {
 		resp.Plugs = append(resp.Plugs, groupPlug{ID: id, Name: names[id]})
 	}

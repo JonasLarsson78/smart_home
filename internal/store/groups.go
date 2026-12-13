@@ -12,6 +12,7 @@ type Group struct {
 	Name      string  `json:"name"`
 	Icon      *string `json:"icon"`       // emoji or icon name chosen by the app; nil = none
 	IconColor *string `json:"icon_color"` // hex colour, e.g. "#f59e0b"; nil = none
+	AlexaName *string `json:"alexa_name"` // what Alexa recognises the group by, e.g. "office"; nil = Name
 	PlugIDs   []int   `json:"plug_ids"`
 }
 
@@ -20,12 +21,13 @@ type GroupUpdate struct {
 	Name      *string
 	Icon      *string // "" removes the icon
 	IconColor *string // "" removes the colour
+	AlexaName *string // "" removes the Alexa name
 	PlugIDs   []int   // replaces the members
 }
 
 // ListGroups returns all groups with their members.
 func (s *Store) ListGroups(ctx context.Context) ([]Group, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT g.id, g.name, g.icon, g.icon_color, m.plug_id
+	rows, err := s.DB.QueryContext(ctx, `SELECT g.id, g.name, g.icon, g.icon_color, g.alexa_name, m.plug_id
 		FROM plug_groups g LEFT JOIN plug_group_members m ON m.group_id = g.id
 		ORDER BY g.name, g.id, m.plug_id`)
 	if err != nil {
@@ -36,9 +38,9 @@ func (s *Store) ListGroups(ctx context.Context) ([]Group, error) {
 	for rows.Next() {
 		var id int
 		var name string
-		var icon, color sql.NullString
+		var icon, color, alexaName sql.NullString
 		var plugID sql.NullInt64
-		if err := rows.Scan(&id, &name, &icon, &color, &plugID); err != nil {
+		if err := rows.Scan(&id, &name, &icon, &color, &alexaName, &plugID); err != nil {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].ID != id {
@@ -48,6 +50,9 @@ func (s *Store) ListGroups(ctx context.Context) ([]Group, error) {
 			}
 			if color.Valid {
 				g.IconColor = &color.String
+			}
+			if alexaName.Valid {
+				g.AlexaName = &alexaName.String
 			}
 			out = append(out, g)
 		}
@@ -73,14 +78,15 @@ func (s *Store) GetGroup(ctx context.Context, idOrName string) (Group, error) {
 	return Group{}, ErrNotFound
 }
 
-func (s *Store) CreateGroup(ctx context.Context, name string, icon, iconColor *string, plugIDs []int) (int, error) {
+// CreateGroup adds a group. Name and Alexa name must be unique (ErrDuplicate).
+func (s *Store) CreateGroup(ctx context.Context, name string, icon, iconColor, alexaName *string, plugIDs []int) (int, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, "INSERT INTO plug_groups (name, icon, icon_color) VALUES (?, ?, ?)",
-		name, nullIfEmpty(icon), nullIfEmpty(iconColor))
+	res, err := tx.ExecContext(ctx, "INSERT INTO plug_groups (name, icon, icon_color, alexa_name) VALUES (?, ?, ?, ?)",
+		name, nullIfEmpty(icon), nullIfEmpty(iconColor), nullIfEmpty(alexaName))
 	if isDuplicate(err) {
 		return 0, ErrDuplicate
 	}
@@ -97,7 +103,7 @@ func (s *Store) CreateGroup(ctx context.Context, name string, icon, iconColor *s
 	return int(id64), tx.Commit()
 }
 
-// UpdateGroup changes the name, icon and/or members of a group.
+// UpdateGroup changes the name, icon, colour, Alexa name and/or members of a group.
 func (s *Store) UpdateGroup(ctx context.Context, id int, u GroupUpdate) error {
 	name, plugIDs := u.Name, u.PlugIDs
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -125,6 +131,13 @@ func (s *Store) UpdateGroup(ctx context.Context, id int, u GroupUpdate) error {
 	}
 	if u.IconColor != nil {
 		if _, err := tx.ExecContext(ctx, "UPDATE plug_groups SET icon_color = ? WHERE id = ?", nullIfEmpty(u.IconColor), id); err != nil {
+			return err
+		}
+	}
+	if u.AlexaName != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE plug_groups SET alexa_name = ? WHERE id = ?", nullIfEmpty(u.AlexaName), id); isDuplicate(err) {
+			return ErrDuplicate
+		} else if err != nil {
 			return err
 		}
 	}

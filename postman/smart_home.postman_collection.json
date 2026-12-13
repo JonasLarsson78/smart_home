@@ -723,10 +723,10 @@
                 "groups"
               ]
             },
-            "description": "Uttag anges med nummer eller namn. icon (emoji eller ikonnamn, högst 64 tecken) och icon_color (hexfärg, t.ex. #f59e0b) är valfria.",
+            "description": "Uttag anges med nummer eller namn. icon (emoji eller ikonnamn, högst 64 tecken), icon_color (hexfärg, t.ex. #f59e0b) och alexa_name (engelskt namn för Alexa, t.ex. office) är valfria.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Kontor\",\n  \"icon\": \"🖥️\",\n  \"icon_color\": \"#f59e0b\",\n  \"plugs\": [\n    1,\n    \"Taklampa\"\n  ]\n}",
+              "raw": "{\n  \"name\": \"Kontor\",\n  \"icon\": \"🖥️\",\n  \"icon_color\": \"#f59e0b\",\n  \"alexa_name\": \"office\",\n  \"plugs\": [\n    1,\n    \"Taklampa\"\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -773,10 +773,10 @@
                 "{{groupId}}"
               ]
             },
-            "description": "name, icon, icon_color (\"\" tar bort ikon/färg) och/eller plugs (ersätter listan). Utelämnade fält ändras inte.",
+            "description": "name, icon, icon_color, alexa_name (\"\" tar bort ikon/färg/Alexa-namn) och/eller plugs (ersätter listan). Utelämnade fält ändras inte.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Kontoret\",\n  \"icon\": \"briefcase\",\n  \"icon_color\": \"#0ea5e9\",\n  \"plugs\": [\n    1\n  ]\n}",
+              "raw": "{\n  \"name\": \"Kontoret\",\n  \"icon\": \"briefcase\",\n  \"icon_color\": \"#0ea5e9\",\n  \"alexa_name\": \"office\",\n  \"plugs\": [\n    1\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"

@@ -206,9 +206,9 @@ collectionen exporteras – och stäng av *SSL certificate verification* (själv
 | GET    | `/sensors/{sid}/history`      | Värden över tid, `?hours=24` (max 2160)               |
 | GET    | `/sensors/{sid}/stats`        | Lägsta/högsta/medel per dag, `?days=7` (max 365)      |
 | GET    | `/groups`                     | Lista grupper med läge – gruppen är på om något uttag är på |
-| POST   | `/groups`                     | `{"name":"Kontor","icon":"🖥️","icon_color":"#f59e0b","plugs":[1,"Taklampa"]}` |
+| POST   | `/groups`                     | `{"name":"Kontor","icon":"🖥️","icon_color":"#f59e0b","alexa_name":"office","plugs":[1,"Taklampa"]}` |
 | GET    | `/groups/{gid}`               | Gruppen med läget för varje uttag                     |
-| PATCH  | `/groups/{gid}`               | `{"name":"..."}`, `{"icon":"..."}`, `{"icon_color":"#0af"}` (`""` tar bort) och/eller `{"plugs":[...]}` (ersätter) |
+| PATCH  | `/groups/{gid}`               | `{"name":"..."}`, `{"icon":"..."}`, `{"icon_color":"#0af"}`, `{"alexa_name":"office"}` (`""` tar bort) och/eller `{"plugs":[...]}` (ersätter) |
 | DELETE | `/groups/{gid}`               | Ta bort gruppen (uttagen påverkas inte)               |
 | POST   | `/groups/{gid}/on` `/off` `/toggle` | Styr alla uttag i gruppen samtidigt             |
 | GET    | `/groups/{gid}/history`       | Händelser som gjorts via gruppen                      |
@@ -220,6 +220,8 @@ collectionen exporteras – och stäng av *SSL certificate verification* (själv
 `{gid}` är gruppens nummer eller namn. `icon` är fri text (högst 64 tecken): en emoji (`"🛋️"`) eller
 namnet på en ikon i appens ikonbibliotek (t.ex. `"sofa"` i Lucide) – appen bestämmer hur den visas.
 `icon_color` är en hexfärg: `#rgb`, `#rrggbb` eller `#rrggbbaa` (sparas med små bokstäver).
+`alexa_name` är namnet Alexa känner igen gruppen på, på engelska (t.ex. `"office"` för Kontor) – se *Alexa*.
+Det måste vara unikt; utan det används gruppens namn.
 Toggle på en grupp släcker allt om något är tänt, annars tänds allt.
 Scheman och timers för grupper ändras/tas bort via `/schedules/{sid}` och `/timers/{tid}`, precis som för uttag,
 och följer gruppens aktuella uttag. Tas gruppen bort försvinner även dess scheman och timers.
@@ -241,15 +243,25 @@ att tidsstämpeln är högst 150 s gammal och att skill-id:t stämmer med `ALEXA
 
 | Alexa skickar | Svar |
 |---|---|
-| LaunchRequest | "Jonas home is ready. Ask me if your server is online." |
+| LaunchRequest | "Jonas home is ready. Ask me if your server is online, or to turn a group on or off." |
 | `GetServerStatusIntent` | "Your server is online" / "Your server is not responding" (pingar databasen) |
+| `TurnOnGroupIntent` / `TurnOffGroupIntent` | slår på/av alla uttag i gruppen i sloten `group`: "Turned Kontor on" (loggas med källan `alexa`) |
 | `AMAZON.HelpIntent` | kort hjälptext |
 | `AMAZON.StopIntent` / `AMAZON.CancelIntent` | "Goodbye", avslutar |
 | annan intent | "Sorry, I can't do that yet" |
 | SessionEndedRequest | tomt svar |
 
 Ny intent: lägg till en `case` i `internal/alexa/skill.go` och ett fält för tjänsten den behöver.
-`GetServerStatusIntent` måste också finnas i skillens interaktionsmodell i Alexa-konsolen.
+Intenterna måste också finnas i skillens interaktionsmodell i Alexa-konsolen (*Build* → *Interaction
+Model*, sedan *Build Model*):
+
+- `GetServerStatusIntent`, t.ex. "is the server running".
+- `TurnOnGroupIntent` och `TurnOffGroupIntent`, båda med en slot `group` av typen `AMAZON.SearchQuery`
+  (fritext) och exempelfraser som "turn on {group}", "turn on the {group}" (respektive off).
+  Alexa skickar det hon hörde, och API:t letar upp gruppen bland de grupper som finns just nu: först
+  på `alexa_name`, sedan på namnet, utan hänsyn till stora/små bokstäver och ett inledande "the".
+  Nya grupper behöver alltså inte läggas in i konsolen – ge dem bara ett engelskt `alexa_name`, eftersom
+  Alexa (engelska) hör svenska namn dåligt. Saknas gruppen frågar skillen "Which group?".
 
 **Testa lokalt:** sätt `ALEXA_SKIP_VERIFY=true` (bara lokalt – varnar i loggen), byt
 `DITT-SKILL-ID` i `examples/alexa-server-status.json` och kör:
@@ -258,6 +270,8 @@ Ny intent: lägg till en `case` i `internal/alexa/skill.go` och ett fält för t
 curl -k -X POST -H "Content-Type: application/json" \
   --data @examples/alexa-server-status.json https://localhost:8081/alexa
 ```
+
+`examples/alexa-group-on.json` slår på gruppen `kontor` på samma sätt – byt namnet mot en av dina grupper.
 
 Alexa kräver HTTPS på port 443 med ett giltigt certifikat – se *Publikt via aaPanel (nginx)*. Endpoint i
 Alexa-konsolen: `https://engelskagangen.ddns.net/api/v1/alexa`, med *"My development endpoint has a

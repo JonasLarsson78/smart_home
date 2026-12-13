@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jonas/go_api/internal/alexa"
+	"github.com/jonas/go_api/internal/store"
 )
 
 const testSkillID = "amzn1.ask.skill.00000000-0000-0000-0000-000000000000"
@@ -46,5 +47,43 @@ func TestAlexaHandler(t *testing.T) {
 	}
 	if code, _ := call("not json"); code != http.StatusBadRequest {
 		t.Fatalf("bad JSON: %d, want 400", code)
+	}
+}
+
+func TestSpokenName(t *testing.T) {
+	for in, want := range map[string]string{
+		"Kontor":            "kontor",
+		"the  Living Room ": "living room",
+		"The kitchen":       "kitchen",
+		"theater":           "theater",
+	} {
+		if got := spokenName(in); got != want {
+			t.Errorf("spokenName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestFindSpokenGroup(t *testing.T) {
+	office := "Office"
+	groups := []store.Group{
+		{ID: 1, Name: "Kontor", AlexaName: &office},
+		{ID: 2, Name: "Kök"},
+		{ID: 3, Name: "office"}, // the Alexa name wins over another group's name
+	}
+	for heard, want := range map[string]int{
+		"office":     1,
+		"the office": 1,
+		"kontor":     1,
+		"Kök":        2,
+		"garage":     0,
+		"":           0,
+	} {
+		got := 0
+		if g := findSpokenGroup(groups, heard); g != nil {
+			got = g.ID
+		}
+		if got != want {
+			t.Errorf("findSpokenGroup(%q) = %d, want %d", heard, got, want)
+		}
 	}
 }

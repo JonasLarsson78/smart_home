@@ -58,8 +58,47 @@ type Intent struct {
 
 // Slot is one intent slot value.
 type Slot struct {
-	Name  string `json:"name"`
-	Value string `json:"value,omitempty"`
+	Name        string       `json:"name"`
+	Value       string       `json:"value,omitempty"`
+	Resolutions *Resolutions `json:"resolutions,omitempty"` // custom slot types only
+}
+
+// Resolutions is Alexa's entity resolution: what the spoken value matched among the slot
+// type's values and synonyms.
+type Resolutions struct {
+	PerAuthority []Resolution `json:"resolutionsPerAuthority"`
+}
+
+// Resolution is the match against one authority (the slot type).
+type Resolution struct {
+	Status struct {
+		Code string `json:"code"` // ER_SUCCESS_MATCH, ER_SUCCESS_NO_MATCH, ...
+	} `json:"status"`
+	Values []ResolutionValue `json:"values"`
+}
+
+// ResolutionValue wraps one matched slot type value.
+type ResolutionValue struct {
+	Value EntityValue `json:"value"`
+}
+
+// EntityValue is a slot type value: its canonical name and optional id.
+type EntityValue struct {
+	Name string `json:"name"`
+	ID   string `json:"id,omitempty"`
+}
+
+// Resolved returns the slot type value the spoken words matched (so a synonym gives the
+// canonical name), or the spoken value when nothing matched.
+func (s Slot) Resolved() string {
+	if s.Resolutions != nil {
+		for _, r := range s.Resolutions.PerAuthority {
+			if r.Status.Code == "ER_SUCCESS_MATCH" && len(r.Values) > 0 {
+				return r.Values[0].Value.Name
+			}
+		}
+	}
+	return s.Value
 }
 
 // ResponseEnvelope is the JSON the endpoint answers with.

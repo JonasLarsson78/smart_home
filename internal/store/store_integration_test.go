@@ -179,23 +179,27 @@ func TestGroupsIntegration(t *testing.T) {
 		}
 	}
 
-	id, err := s.CreateGroup(ctx, "Kontor", ptr("🖥️"), ptr("#f59e0b"), []int{1, 2, 2}) // duplicate member is ignored
+	id, err := s.CreateGroup(ctx, "Kontor", ptr("🖥️"), ptr("#f59e0b"), ptr("office"), []int{1, 2, 2}) // duplicate member is ignored
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateGroup(ctx, "Kontor", nil, nil, nil); !errors.Is(err, store.ErrDuplicate) {
+	if _, err := s.CreateGroup(ctx, "Kontor", nil, nil, nil, nil); !errors.Is(err, store.ErrDuplicate) {
 		t.Fatalf("duplicate group name: %v", err)
 	}
-	if _, err := s.CreateGroup(ctx, "Trasig", nil, nil, []int{99}); err == nil {
+	if _, err := s.CreateGroup(ctx, "Annan", nil, nil, ptr("office"), nil); !errors.Is(err, store.ErrDuplicate) {
+		t.Fatalf("duplicate Alexa name: %v", err)
+	}
+	if _, err := s.CreateGroup(ctx, "Trasig", nil, nil, nil, []int{99}); err == nil {
 		t.Fatal("unknown plug accepted")
 	}
 	if gs, _ := s.ListGroups(ctx); len(gs) != 1 { // the failed create must be rolled back
 		t.Fatalf("groups after failed create = %+v", gs)
 	}
-	s.CreateGroup(ctx, "Tom", nil, nil, nil)
+	tomID, _ := s.CreateGroup(ctx, "Tom", nil, nil, nil, nil)
 
 	g, err := s.GetGroup(ctx, "Kontor")
-	if err != nil || g.ID != id || len(g.PlugIDs) != 2 || g.Icon == nil || *g.Icon != "🖥️" || g.IconColor == nil || *g.IconColor != "#f59e0b" {
+	if err != nil || g.ID != id || len(g.PlugIDs) != 2 || g.Icon == nil || *g.Icon != "🖥️" || g.IconColor == nil || *g.IconColor != "#f59e0b" ||
+		g.AlexaName == nil || *g.AlexaName != "office" {
 		t.Fatalf("GetGroup = %+v, %v", g, err)
 	}
 	newName := "Arbetsrum"
@@ -223,6 +227,15 @@ func TestGroupsIntegration(t *testing.T) {
 	}
 	if g, _ = s.GetGroup(ctx, strconv.Itoa(id)); g.IconColor != nil {
 		t.Fatalf("colour not removed: %+v", g)
+	}
+	if err := s.UpdateGroup(ctx, tomID, store.GroupUpdate{AlexaName: ptr("office")}); !errors.Is(err, store.ErrDuplicate) {
+		t.Fatalf("duplicate Alexa name in update: %v", err)
+	}
+	if err := s.UpdateGroup(ctx, id, store.GroupUpdate{AlexaName: ptr("")}); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ = s.GetGroup(ctx, strconv.Itoa(id)); g.AlexaName != nil {
+		t.Fatalf("Alexa name not removed: %+v", g)
 	}
 	if err := s.UpdateGroup(ctx, 999, store.GroupUpdate{Name: &newName}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("update missing group: %v", err)

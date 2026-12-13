@@ -53,3 +53,74 @@ func TestSkillRouting(t *testing.T) {
 		})
 	}
 }
+
+type fakeGroups struct {
+	res     GroupResult
+	err     error
+	gotName string
+	gotOn   bool
+}
+
+func (f *fakeGroups) SetGroup(_ context.Context, name string, on bool) (GroupResult, error) {
+	f.gotName, f.gotOn = name, on
+	return f.res, f.err
+}
+
+func TestSkillGroups(t *testing.T) {
+	groupIntent := func(name string, slot Slot) *RequestEnvelope {
+		return &RequestEnvelope{Request: Request{Type: IntentRequest,
+			Intent: &Intent{Name: name, Slots: map[string]Slot{SlotGroup: slot}}}}
+	}
+	matched := Slot{Name: SlotGroup, Value: "office", Resolutions: &Resolutions{PerAuthority: []Resolution{{
+		Values: []ResolutionValue{{Value: EntityValue{Name: "Kontor"}}},
+	}}}}
+	matched.Resolutions.PerAuthority[0].Status.Code = "ER_SUCCESS_MATCH"
+
+	tests := []struct {
+		name     string
+		groups   *fakeGroups // nil = no GroupSwitcher
+		req      *RequestEnvelope
+		text     string
+		end      bool
+		wantName string
+		wantOn   bool
+	}{
+		{"on", &fakeGroups{res: GroupResult{Name: "Kontor", OK: 2}}, groupIntent(IntentGroupOn, Slot{Value: "kontor"}),
+			"Turned Kontor on", true, "kontor", true},
+		{"off", &fakeGroups{res: GroupResult{Name: "Kontor", OK: 2}}, groupIntent(IntentGroupOff, Slot{Value: "kontor"}),
+			"Turned Kontor off", true, "kontor", false},
+		{"synonym resolved", &fakeGroups{res: GroupResult{Name: "Kontor", OK: 1}}, groupIntent(IntentGroupOn, matched),
+			"Turned Kontor on", true, "Kontor", true},
+		{"partly failed", &fakeGroups{res: GroupResult{Name: "Kontor", OK: 1, Failed: 1}}, groupIntent(IntentGroupOn, Slot{Value: "kontor"}),
+			"Turned Kontor on, but 1 of 2 plugs didn't answer", true, "kontor", true},
+		{"all failed", &fakeGroups{res: GroupResult{Name: "Kontor", Failed: 2}}, groupIntent(IntentGroupOff, Slot{Value: "kontor"}),
+			"Sorry, none of the plugs in Kontor answered", true, "kontor", false},
+		{"empty group", &fakeGroups{res: GroupResult{Name: "Kontor"}}, groupIntent(IntentGroupOn, Slot{Value: "kontor"}),
+			"Kontor has no plugs", true, "kontor", true},
+		{"not found", &fakeGroups{err: ErrGroupNotFound}, groupIntent(IntentGroupOn, Slot{Value: "garage"}),
+			"I couldn't find a group called garage", true, "garage", true},
+		{"error", &fakeGroups{err: errors.New("db down")}, groupIntent(IntentGroupOff, Slot{Value: "garage"}),
+			"Sorry, I couldn't turn garage off", true, "garage", false},
+		{"no slot", &fakeGroups{}, groupIntent(IntentGroupOn, Slot{}), TextWhichGroup, false, "", false},
+		{"no switcher", nil, groupIntent(IntentGroupOn, Slot{Value: "kontor"}), TextUnknown, true, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			skill := Skill{}
+			if tt.groups != nil {
+				skill.Groups = tt.groups
+			}
+			resp := skill.Handle(context.Background(), tt.req)
+			s := resp.Response.OutputSpeech
+			if s == nil || s.Text != tt.text {
+				t.Fatalf("speech = %+v, want %q", s, tt.text)
+			}
+			if *resp.Response.ShouldEndSession != tt.end {
+				t.Errorf("shouldEndSession = %v, want %v", *resp.Response.ShouldEndSession, tt.end)
+			}
+			if tt.groups != nil && (tt.groups.gotName != tt.wantName || tt.groups.gotOn != tt.wantOn) {
+				t.Errorf("SetGroup(%q, %v), want (%q, %v)", tt.groups.gotName, tt.groups.gotOn, tt.wantName, tt.wantOn)
+			}
+		})
+	}
+}

@@ -2,12 +2,17 @@ package alexa
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 )
 
 // Intent names handled by the skill.
 const (
 	IntentServerStatus = "GetServerStatusIntent"
+	IntentGroupOn      = "TurnOnGroupIntent"
+	IntentGroupOff     = "TurnOffGroupIntent"
+	SlotGroup          = "group" // the group's name, in both group intents
 	IntentHelp         = "AMAZON.HelpIntent"
 	IntentStop         = "AMAZON.StopIntent"
 	IntentCancel       = "AMAZON.CancelIntent"
@@ -15,14 +20,31 @@ const (
 
 // Texts the skill speaks.
 const (
-	TextWelcome   = "Jonas home is ready. Ask me if your server is online."
-	TextHelp      = "You can ask: is my server online? What would you like to do?"
-	TextGoodbye   = "Goodbye"
-	TextOnline    = "Your server is online"
-	TextOffline   = "Your server is not responding"
-	TextUnknown   = "Sorry, I can't do that yet"
-	statusTimeout = 3 * time.Second
+	TextWelcome    = "Jonas home is ready. Ask me if your server is online, or to turn a group on or off."
+	TextHelp       = "You can ask: is my server online? Or say: turn on the office. What would you like to do?"
+	TextWhichGroup = "Which group?"
+	TextGoodbye    = "Goodbye"
+	TextOnline     = "Your server is online"
+	TextOffline    = "Your server is not responding"
+	TextUnknown    = "Sorry, I can't do that yet"
+	statusTimeout  = 3 * time.Second
+	groupTimeout   = 6 * time.Second // Alexa waits about 8 s for the answer
 )
+
+// ErrGroupNotFound is returned by a GroupSwitcher when no group has the name.
+var ErrGroupNotFound = errors.New("group not found")
+
+// GroupResult is the outcome of switching a group.
+type GroupResult struct {
+	Name   string // the group's name as stored
+	OK     int    // plugs that switched
+	Failed int    // plugs that didn't answer or can't be used yet
+}
+
+// GroupSwitcher turns all plugs in a group, found by name, on or off.
+type GroupSwitcher interface {
+	SetGroup(ctx context.Context, name string, on bool) (GroupResult, error)
+}
 
 // StatusChecker reports whether the server's dependencies (e.g. the database) answer.
 type StatusChecker interface {
@@ -39,6 +61,7 @@ func (f StatusFunc) Check(ctx context.Context) error { return f(ctx) }
 // handleIntent and a service field here.
 type Skill struct {
 	Status StatusChecker
+	Groups GroupSwitcher // nil: the group intents answer that they can't be used
 }
 
 // Handle returns the response for a verified request.
@@ -50,7 +73,7 @@ func (s Skill) Handle(ctx context.Context, req *RequestEnvelope) ResponseEnvelop
 		if req.Request.Intent == nil {
 			return Speak(TextUnknown, false)
 		}
-		return s.handleIntent(ctx, req.Request.Intent.Name)
+		return s.handleIntent(ctx, req.Request.Intent)
 	case SessionEndedRequest:
 		return Empty()
 	default:
@@ -58,10 +81,16 @@ func (s Skill) Handle(ctx context.Context, req *RequestEnvelope) ResponseEnvelop
 	}
 }
 
-func (s Skill) handleIntent(ctx context.Context, name string) ResponseEnvelope {
-	switch name {
+func (s Skill) handleIntent(ctx context.Context, intent *Intent) ResponseEnvelope {
+	switch intent.Name {
 	case IntentServerStatus:
 		return Speak(s.serverStatus(ctx), true)
+	case IntentGroupOn, IntentGroupOff:
+		name := intent.Slots[SlotGroup].Resolved()
+		if name == "" {
+			return Speak(TextWhichGroup, false) // keep listening for e.g. "turn on the office"
+		}
+		return Speak(s.switchGroup(ctx, name, intent.Name == IntentGroupOn), true)
 	case IntentHelp:
 		return Speak(TextHelp, false)
 	case IntentStop, IntentCancel:
@@ -81,4 +110,31 @@ func (s Skill) serverStatus(ctx context.Context) string {
 		return TextOffline
 	}
 	return TextOnline
+}
+
+func (s Skill) switchGroup(ctx context.Context, name string, on bool) string {
+	if s.Groups == nil {
+		return TextUnknown
+	}
+	state := "off"
+	if on {
+		state = "on"
+	}
+	ctx, cancel := context.WithTimeout(ctx, groupTimeout)
+	defer cancel()
+	res, err := s.Groups.SetGroup(ctx, name, on)
+	switch {
+	case errors.Is(err, ErrGroupNotFound):
+		return fmt.Sprintf("I couldn't find a group called %s", name)
+	case err != nil:
+		return fmt.Sprintf("Sorry, I couldn't turn %s %s", name, state)
+	case res.OK == 0 && res.Failed == 0:
+		return fmt.Sprintf("%s has no plugs", res.Name)
+	case res.OK == 0:
+		return fmt.Sprintf("Sorry, none of the plugs in %s answered", res.Name)
+	case res.Failed > 0:
+		return fmt.Sprintf("Turned %s %s, but %d of %d plugs didn't answer", res.Name, state, res.Failed, res.OK+res.Failed)
+	default:
+		return fmt.Sprintf("Turned %s %s", res.Name, state)
+	}
 }

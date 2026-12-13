@@ -19,12 +19,13 @@ const (
 	SourceAPI      Source = "api"
 	SourceSchedule Source = "schedule"
 	SourceTimer    Source = "timer"
+	SourceAlexa    Source = "alexa"
 )
 
 // Origin describes who/what triggered an action.
 type Origin struct {
 	Source  Source
-	Client  *auth.Client // nil for schedules and timers
+	Client  *auth.Client // nil for schedules, timers and Alexa
 	GroupID *int         // set when the action was done through a group
 }
 
