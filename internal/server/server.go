@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -19,13 +20,19 @@ const Prefix = "/api/v1"
 type Options struct {
 	CORSOrigins []string     // frontend addresses allowed to call the API from a browser
 	Alexa       http.Handler // POST /alexa; nil = not served
+	// Reverse proxies whose X-Real-IP / X-Forwarded-For is trusted; nil = DefaultTrustedProxies.
+	TrustedProxies []netip.Prefix
 }
 
 // New returns an *http.Server with all routes registered.
 func New(addr string, logger *log.Logger, keys auth.KeyStore, p handlers.Plugs, a handlers.Auth, o Options) *http.Server {
+	trusted := o.TrustedProxies
+	if trusted == nil {
+		trusted = DefaultTrustedProxies
+	}
 	return &http.Server{
 		Addr:              addr,
-		Handler:           logRequests(logger, cors(o.CORSOrigins, Routes(keys, p, a, o.Alexa))),
+		Handler:           realIP(trusted, logRequests(logger, cors(o.CORSOrigins, Routes(keys, p, a, o.Alexa)))),
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 		ErrorLog:          logger, // same format for net/http errors (e.g. TLS handshake)
 		ReadHeaderTimeout: 5 * time.Second,

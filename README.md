@@ -94,7 +94,7 @@ loggas med användaren (`client_id` = `u<id>`).
 
 **När appen ligger på Vercel** körs den i webbläsaren på din telefon/dator och anropar API:t direkt därifrån.
 API:t måste då nås med ett certifikat som webbläsaren litar på – det självsignerade fungerar inte – t.ex. via
-en egen domän med Let's Encrypt, Cloudflare Tunnel eller Tailscale. Se *HTTPS i produktion*.
+`https://engelskagangen.ddns.net/api/v1` via aaPanel. Se *Publikt via aaPanel (nginx)*.
 
 ## Uttag (Tuya)
 
@@ -258,7 +258,9 @@ curl -k -X POST -H "Content-Type: application/json" \
   --data @examples/alexa-server-status.json https://localhost:8081/alexa
 ```
 
-Alexa kräver ett giltigt certifikat, så endpointen måste nås via t.ex. Cloudflare Tunnel.
+Alexa kräver HTTPS på port 443 med ett giltigt certifikat – se *Publikt via aaPanel (nginx)*. Endpoint i
+Alexa-konsolen: `https://engelskagangen.ddns.net/api/v1/alexa`, med *"My development endpoint has a
+certificate from a trusted certificate authority"*.
 
 ## Konfiguration
 
@@ -284,6 +286,47 @@ Alexa kräver ett giltigt certifikat, så endpointen måste nås via t.ex. Cloud
 `.env` läses automatiskt (både lokalt och av docker compose). Den checkas inte in.
 
 ## HTTPS i produktion
+
+### Publikt via aaPanel (nginx)
+
+aaPanels nginx tar emot port 443 och har Let's Encrypt-certifikatet. `https://engelskagangen.ddns.net/`
+går till dev-sidan som vanligt, och allt under `/api/v1/` skickas vidare till containern på port 8081.
+I aaPanel: *Website* → sajten → *Config*, och lägg in före de andra `location`-blocken i `server { ... }`:
+
+```nginx
+# Alexa: /api/v1/alexa -> /alexa i API:t (ingen API-nyckel, Amazons signatur kontrolleras i stället)
+location = /api/v1/alexa {
+    proxy_pass https://127.0.0.1:8081/alexa;
+    proxy_ssl_verify off;              # API:t har ett självsignerat certifikat; trafiken stannar på datorn
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 30s;
+}
+
+# Resten av API:t, sökvägen oförändrad
+location ^~ /api/v1/ {
+    proxy_pass https://127.0.0.1:8081;
+    proxy_ssl_verify off;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 30s;
+}
+```
+
+API:t litar på `X-Real-IP` bara när anropet kommer från samma dator eller Dockers nät (127.0.0.0/8,
+::1, 172.16.0.0/12), så inloggningsspärren och loggen ser klientens riktiga adress och ingen utifrån
+kan fejka den. Testa utifrån: `curl https://engelskagangen.ddns.net/api/v1/hello` ger 401 (nyckel
+saknas) och `curl -X POST https://engelskagangen.ddns.net/api/v1/alexa` ger 400 (signatur saknas).
+502 = containern kör inte på 8081.
+
+Frontenden kan då använda `https://engelskagangen.ddns.net/api/v1` med ett riktigt certifikat, och
+portforwardingen av 8081 i routern behövs inte längre.
+
+### Eget certifikat
 
 `make certs` ger ett självsignerat certifikat – bara för utveckling. I produktion: använd ett riktigt
 certifikat (t.ex. Let's Encrypt) via `TLS_CERT_FILE`/`TLS_KEY_FILE`, och håll nyckeln läsbar bara för
