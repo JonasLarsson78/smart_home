@@ -237,8 +237,36 @@
                 "plugs"
               ]
             },
-            "description": "Alla uttag med läge (on, power_w). Alla frågas samtidigt; svarar ett uttag inte får det \"on\": null och \"error\"."
-          }
+            "description": "Alla uttag med läge (on, power_w). Alla frågas samtidigt.\n\n**Offline-fält**\n- `online` – `true` om uttaget svarade nu.\n- `offline_since` – när uttaget slutade svara (svensk tid), `null` medan det svarar.\n- `offline_in_app` – `true` om Tuya-molnet också säger att uttaget är offline: det har tappat ström eller Wi-Fi. Utelämnas annars.\n- `on` är `null` och `error` satt när uttaget inte svarar.\n\nEtt uttag som redan är känt som offline får bara ett försök på 3 s, så listan inte blir långsam."
+          },
+          "response": [
+            {
+              "name": "Ett uttag offline",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/plugs",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "plugs"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "[\n  {\n    \"id\": 1,\n    \"name\": \"Kontor - Fönster\",\n    \"ip\": \"192.168.1.80\",\n    \"version\": \"3.3\",\n    \"online\": true,\n    \"offline_since\": null,\n    \"on\": true,\n    \"power_w\": 12.4\n  },\n  {\n    \"id\": 2,\n    \"name\": \"Sovrum - Jonas\",\n    \"ip\": \"192.168.1.79\",\n    \"version\": \"3.3\",\n    \"online\": false,\n    \"offline_since\": \"2026-12-13T20:54:40+01:00\",\n    \"offline_in_app\": true,\n    \"on\": null,\n    \"error\": \"offline även i Tuya-appen – kontrollera ström och Wi-Fi\"\n  },\n  {\n    \"id\": 3,\n    \"name\": \"Sovrum - Fönster\",\n    \"ip\": \"192.168.1.216\",\n    \"version\": \"3.3\",\n    \"online\": false,\n    \"offline_since\": \"2026-12-13T21:02:11+01:00\",\n    \"on\": null,\n    \"error\": \"svarar inte\"\n  }\n]"
+            }
+          ]
         },
         {
           "name": "Synka från Tuya-appen",
@@ -255,8 +283,37 @@
                 "sync"
               ]
             },
-            "description": "Hämtar nya/flyttade/omdöpta uttag och sensorer från Tuya-kontot direkt (kan ta upp till några minuter)."
-          }
+            "description": "Hämtar nya/flyttade/omdöpta uttag och sensorer från Tuya-kontot direkt (kan ta upp till några minuter). Pågår redan en synk väntar anropet på den och får dess resultat.\n\n- `not_found` – uttag som är online i Tuya-appen men inte hittas på nätverket.\n- `offline` – uttag som är offline även i Tuya-appen. Dem letar synken inte efter – kontrollera ström och Wi-Fi.\n\nSynken startar också av sig själv när ett uttag slutar svara (högst en gång per minut), ifall det fått ny IP-adress."
+          },
+          "response": [
+            {
+              "name": "Ett uttag offline i appen",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/plugs/sync",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "plugs",
+                    "sync"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"plugs\": 13,\n  \"offline\": [\n    \"Sovrum - Jonas\"\n  ],\n  \"sensors\": 1,\n  \"ir_devices\": 3\n}"
+            }
+          ]
         },
         {
           "name": "Hämta uttag",
@@ -273,8 +330,37 @@
                 "{{plugId}}"
               ]
             },
-            "description": "Status: på/av (+ watt/volt/mA om uttaget mäter)."
-          }
+            "description": "Status: på/av (+ watt/volt/mA om uttaget mäter).\n\n**När uttaget inte svarar:** varje anrop provas upp till 3 gånger. Svarar det ändå inte blir det `502` med `{\"error\": \"uttaget svarar inte – offline sedan 20:54 (API:t försöker igen och letar efter det)\"}`. Är uttaget offline även i Tuya-appen (ingen ström/Wi-Fi) ges det bara ett försök på 3 s och felet blir `\"uttaget är offline sedan 20:54, även i Tuya-appen – kontrollera att det har ström och Wi-Fi\"`."
+          },
+          "response": [
+            {
+              "name": "Offline även i Tuya-appen",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/plugs/{{plugId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "plugs",
+                    "{{plugId}}"
+                  ]
+                }
+              },
+              "status": "Bad Gateway",
+              "code": 502,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"uttaget är offline sedan 20:54, även i Tuya-appen – kontrollera att det har ström och Wi-Fi\"\n}"
+            }
+          ]
         },
         {
           "name": "Ändra uttag",
@@ -324,8 +410,38 @@
                 "on"
               ]
             },
-            "description": ""
-          }
+            "description": "Slår på uttaget.\n\n**När uttaget inte svarar:** varje anrop provas upp till 3 gånger. Svarar det ändå inte blir det `502` med `{\"error\": \"uttaget svarar inte – offline sedan 20:54 (API:t försöker igen och letar efter det)\"}`. Är uttaget offline även i Tuya-appen (ingen ström/Wi-Fi) ges det bara ett försök på 3 s och felet blir `\"uttaget är offline sedan 20:54, även i Tuya-appen – kontrollera att det har ström och Wi-Fi\"`."
+          },
+          "response": [
+            {
+              "name": "Uttaget svarar inte",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/plugs/{{plugId}}/on",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "plugs",
+                    "{{plugId}}",
+                    "on"
+                  ]
+                }
+              },
+              "status": "Bad Gateway",
+              "code": 502,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"uttaget svarar inte – offline sedan 20:54 (API:t försöker igen och letar efter det)\"\n}"
+            }
+          ]
         },
         {
           "name": "Slå av",
@@ -343,7 +459,7 @@
                 "off"
               ]
             },
-            "description": ""
+            "description": "Slår av uttaget.\n\n**När uttaget inte svarar:** varje anrop provas upp till 3 gånger. Svarar det ändå inte blir det `502` med `{\"error\": \"uttaget svarar inte – offline sedan 20:54 (API:t försöker igen och letar efter det)\"}`. Är uttaget offline även i Tuya-appen (ingen ström/Wi-Fi) ges det bara ett försök på 3 s och felet blir `\"uttaget är offline sedan 20:54, även i Tuya-appen – kontrollera att det har ström och Wi-Fi\"`."
           }
         },
         {
@@ -362,7 +478,7 @@
                 "toggle"
               ]
             },
-            "description": ""
+            "description": "Växlar mellan på och av.\n\n**När uttaget inte svarar:** varje anrop provas upp till 3 gånger. Svarar det ändå inte blir det `502` med `{\"error\": \"uttaget svarar inte – offline sedan 20:54 (API:t försöker igen och letar efter det)\"}`. Är uttaget offline även i Tuya-appen (ingen ström/Wi-Fi) ges det bara ett försök på 3 s och felet blir `\"uttaget är offline sedan 20:54, även i Tuya-appen – kontrollera att det har ström och Wi-Fi\"`."
           }
         },
         {
@@ -710,8 +826,36 @@
                 "groups"
               ]
             },
-            "description": "Med läge: gruppen är på om något uttag är på."
-          }
+            "description": "Med läge: gruppen är på om något uttag är på.\n\nSvarar ett uttag inte har det `error` och `offline_since` (när det slutade svara). Är det offline även i Tuya-appen säger `error` det."
+          },
+          "response": [
+            {
+              "name": "Ett uttag offline",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/groups",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "groups"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "[\n  {\n    \"id\": 1,\n    \"name\": \"Sovrum\",\n    \"icon\": \"🛏️\",\n    \"icon_color\": null,\n    \"alexa_name\": \"bedroom\",\n    \"on\": true,\n    \"plugs\": [\n      {\n        \"id\": 4,\n        \"name\": \"Sovrum - Therese\",\n        \"on\": true\n      },\n      {\n        \"id\": 2,\n        \"name\": \"Sovrum - Jonas\",\n        \"error\": \"offline även i Tuya-appen – kontrollera ström och Wi-Fi\",\n        \"offline_since\": \"2026-12-13T20:54:40+01:00\"\n      }\n    ],\n    \"ir\": [],\n    \"lights\": []\n  }\n]"
+            }
+          ]
         },
         {
           "name": "Skapa grupp",
@@ -759,7 +903,7 @@
                 "{{groupId}}"
               ]
             },
-            "description": "Gruppen med läget för varje uttag."
+            "description": "Gruppen med läget för varje uttag.\n\nSvarar ett uttag inte har det `error` och `offline_since` (när det slutade svara). Är det offline även i Tuya-appen säger `error` det."
           }
         },
         {
@@ -860,8 +1004,38 @@
                 "on"
               ]
             },
-            "description": ""
-          }
+            "description": "Tänder allt i gruppen.\n\nSvaret har ett resultat per medlem. Ett uttag som inte svarade har `ok: false`, `error` och `offline_since`. Körs gruppen av ett schema eller en timer provas uttag och lampor som inte svarade igen var 30:e sekund i upp till 15 minuter. Svarar inget alls blir det `502`."
+          },
+          "response": [
+            {
+              "name": "Ett uttag svarar inte",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/groups/{{groupId}}/on",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "groups",
+                    "{{groupId}}",
+                    "on"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": 1,\n  \"name\": \"Sovrum\",\n  \"action\": \"on\",\n  \"ok\": 1,\n  \"failed\": 1,\n  \"plugs\": [\n    {\n      \"id\": 4,\n      \"name\": \"Sovrum - Therese\",\n      \"ok\": true,\n      \"on\": true\n    },\n    {\n      \"id\": 2,\n      \"name\": \"Sovrum - Jonas\",\n      \"ok\": false,\n      \"error\": \"uttaget är offline sedan 20:54, även i Tuya-appen – kontrollera att det har ström och Wi-Fi\",\n      \"offline_since\": \"2026-12-13T20:54:40+01:00\"\n    }\n  ],\n  \"ir\": [],\n  \"lights\": []\n}"
+            }
+          ]
         },
         {
           "name": "Släck gruppen",
@@ -879,7 +1053,7 @@
                 "off"
               ]
             },
-            "description": ""
+            "description": "Släcker allt i gruppen.\n\nSvaret har ett resultat per medlem. Ett uttag som inte svarade har `ok: false`, `error` och `offline_since`. Körs gruppen av ett schema eller en timer provas uttag och lampor som inte svarade igen var 30:e sekund i upp till 15 minuter."
           }
         },
         {
@@ -898,7 +1072,7 @@
                 "toggle"
               ]
             },
-            "description": "Släcker allt om något är tänt, annars tänds allt."
+            "description": "Släcker allt om något är tänt, annars tänds allt.\n\nSvaret har ett resultat per medlem. Ett uttag som inte svarade har `ok: false`, `error` och `offline_since`. Körs gruppen av ett schema eller en timer provas uttag och lampor som inte svarade igen var 30:e sekund i upp till 15 minuter."
           }
         },
         {
