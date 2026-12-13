@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jonas/go_api/internal/auth"
 	"github.com/jonas/go_api/internal/govee"
@@ -263,4 +265,74 @@ func TestRunGroupLights(t *testing.T) {
 	if st := (&Controller{}).Statuses(ctx, members); st[0].OK || st[0].Error == "" {
 		t.Fatalf("statuses without client = %+v", st)
 	}
+}
+
+// slowLights takes a while to confirm, like the Govee cloud, and fails if its context ends.
+type slowLights struct {
+	fakeLights
+	delay time.Duration
+	err   error // returned after the delay
+	done  chan struct{}
+}
+
+func (s *slowLights) Control(ctx context.Context, sku, device string, cap govee.Capability, value any) error {
+	defer close(s.done)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(s.delay):
+	}
+	if s.err != nil {
+		return s.err
+	}
+	return s.fakeLights.Control(ctx, sku, device, cap, value)
+}
+
+func TestRunGroupSlowLightFinishesInBackground(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{{"confirmed later", nil}, {"fails later", errors.New("Govee: 500")}} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &slowLights{fakeLights: fakeLights{on: map[string]bool{}}, delay: 300 * time.Millisecond, err: tc.err, done: make(chan struct{})}
+			logs := &syncWriter{}
+			c := &Controller{Events: &memEvents{}, Lights: l, Log: log.New(logs, "", 0)}
+			members := []Member{{ID: 1, Name: "TV Backlight 3 Lite", LightDevice: "strip", LightSKU: "H6099"}}
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+
+			res := c.RunGroup(ctx, members, plugs.ActionOn, Origin{Source: SourceAlexa})
+			if !res[0].OK || !res[0].Pending || res[0].Error != "" {
+				t.Fatalf("result = %+v", res[0])
+			}
+			<-l.done // the command wasn't cancelled with the caller's context
+			time.Sleep(20 * time.Millisecond)
+			l.mu.Lock()
+			on := l.on["strip"]
+			l.mu.Unlock()
+			if tc.err == nil && (!on || logs.String() != "") {
+				t.Errorf("on = %v, log = %q", on, logs.String())
+			}
+			if tc.err != nil && !strings.Contains(logs.String(), "TV Backlight 3 Lite") {
+				t.Errorf("late failure not logged: %q", logs.String())
+			}
+		})
+	}
+}
+
+type syncWriter struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncWriter) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

@@ -89,11 +89,14 @@ func (e *Error) Error() string {
 // account, so a frontend that polls every few seconds must not reach Govee every time.
 const StateTTL = 10 * time.Second
 
+// httpTimeout caps one call to the Govee cloud, which often takes 6–8 s to answer.
+const httpTimeout = 20 * time.Second
+
 // Client calls the Govee cloud. It is safe for concurrent use.
 type Client struct {
 	Key     string
 	BaseURL string       // "" = DefaultBaseURL
-	HTTP    *http.Client // nil = a client with a 10 s timeout
+	HTTP    *http.Client // nil = a client with a 20 s timeout (the cloud often takes 6–8 s)
 
 	mu    sync.Mutex
 	cache map[string]cachedState // by device
@@ -106,7 +109,7 @@ type cachedState struct {
 
 // New returns a client for an API key.
 func New(key string) *Client {
-	return &Client{Key: key, HTTP: &http.Client{Timeout: 10 * time.Second}}
+	return &Client{Key: key, HTTP: &http.Client{Timeout: httpTimeout}}
 }
 
 // Devices lists the devices in the account.
@@ -282,7 +285,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	}
 	hc := c.HTTP
 	if hc == nil {
-		hc = &http.Client{Timeout: 10 * time.Second}
+		hc = &http.Client{Timeout: httpTimeout}
 	}
 	resp, err := hc.Do(req)
 	if err != nil {

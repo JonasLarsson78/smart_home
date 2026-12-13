@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -36,12 +37,12 @@ var ErrGroupNotFound = errors.New("group not found")
 
 // GroupResult is the outcome of switching a group.
 type GroupResult struct {
-	Name   string // the group's name as stored
-	OK     int    // plugs that switched
-	Failed int    // plugs that didn't answer or can't be used yet
+	Name   string   // the group's name as stored
+	OK     int      // plugs, IR devices and lights that switched
+	Failed []string // names of those that didn't answer or can't be used yet
 }
 
-// GroupSwitcher turns all plugs in a group, found by name, on or off.
+// GroupSwitcher turns everything in a group, found by name, on or off.
 type GroupSwitcher interface {
 	SetGroup(ctx context.Context, name string, on bool) (GroupResult, error)
 }
@@ -128,13 +129,26 @@ func (s Skill) switchGroup(ctx context.Context, name string, on bool) string {
 		return fmt.Sprintf("I couldn't find a group called %s", name)
 	case err != nil:
 		return fmt.Sprintf("Sorry, I couldn't turn %s %s", name, state)
-	case res.OK == 0 && res.Failed == 0:
-		return fmt.Sprintf("%s has no plugs", res.Name)
+	case res.OK == 0 && len(res.Failed) == 0:
+		return fmt.Sprintf("%s has nothing to switch", res.Name)
 	case res.OK == 0:
-		return fmt.Sprintf("Sorry, none of the plugs in %s answered", res.Name)
-	case res.Failed > 0:
-		return fmt.Sprintf("Turned %s %s, but %d of %d plugs didn't answer", res.Name, state, res.Failed, res.OK+res.Failed)
+		return fmt.Sprintf("Sorry, nothing in %s answered", res.Name)
+	case len(res.Failed) > 0:
+		return fmt.Sprintf("Turned %s %s, but %s didn't answer", res.Name, state, spokenList(res.Failed))
 	default:
 		return fmt.Sprintf("Turned %s %s", res.Name, state)
+	}
+}
+
+// spokenList names a few devices ("A", "A and B", "A, B and C"), or counts them when there
+// are more than three.
+func spokenList(names []string) string {
+	switch n := len(names); {
+	case n == 1:
+		return names[0]
+	case n <= 3:
+		return strings.Join(names[:n-1], ", ") + " and " + names[n-1]
+	default:
+		return fmt.Sprintf("%d devices", n)
 	}
 }

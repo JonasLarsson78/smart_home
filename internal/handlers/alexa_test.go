@@ -53,9 +53,13 @@ func TestAlexaHandler(t *testing.T) {
 func TestSpokenName(t *testing.T) {
 	for in, want := range map[string]string{
 		"Kontor":            "kontor",
-		"the  Living Room ": "living room",
+		"the  Living Room ": "livingroom",
 		"The kitchen":       "kitchen",
 		"theater":           "theater",
+		"T.V.":              "tv",
+		"t. v.":             "tv",
+		"the TV":            "tv",
+		"Kök":               "kök",
 	} {
 		if got := spokenName(in); got != want {
 			t.Errorf("spokenName(%q) = %q, want %q", in, got, want)
@@ -64,11 +68,12 @@ func TestSpokenName(t *testing.T) {
 }
 
 func TestFindSpokenGroup(t *testing.T) {
-	office := "Office"
+	office, tv := "Office", "tv"
 	groups := []store.Group{
 		{ID: 1, Name: "Kontor", AlexaName: &office},
 		{ID: 2, Name: "Kök"},
 		{ID: 3, Name: "office"}, // the Alexa name wins over another group's name
+		{ID: 6, Name: "TV", AlexaName: &tv},
 	}
 	for heard, want := range map[string]int{
 		"office":     1,
@@ -76,6 +81,9 @@ func TestFindSpokenGroup(t *testing.T) {
 		"kontor":     1,
 		"Kök":        2,
 		"garage":     0,
+		"tv":         6,
+		"t.v.":       6,
+		"the T. V.":  6,
 		"":           0,
 	} {
 		got := 0

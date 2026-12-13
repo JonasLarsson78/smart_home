@@ -175,7 +175,7 @@ func main() {
 				Status: alexa.StatusFunc(func(ctx context.Context) error {
 					return database.PingContext(ctx) // "online" = the API answers and reaches its database
 				}),
-				Groups: handlers.AlexaGroups{Plugs: plugsHandler},
+				Groups: handlers.AlexaGroups{Plugs: plugsHandler, Log: logger},
 			},
 			Log: logger,
 		}

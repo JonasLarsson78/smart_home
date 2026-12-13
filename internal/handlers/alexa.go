@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"unicode"
 
 	"github.com/jonas/go_api/internal/alexa"
 	"github.com/jonas/go_api/internal/control"
@@ -50,6 +51,7 @@ func (h Alexa) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // group control as POST /groups/{gid}/on|off, recorded with source "alexa".
 type AlexaGroups struct {
 	Plugs Plugs
+	Log   *log.Logger // optional; logs which members didn't answer and why
 }
 
 // SetGroup finds the group by its Alexa name, or else its name, ignoring case, extra spaces
@@ -61,6 +63,7 @@ func (a AlexaGroups) SetGroup(ctx context.Context, name string, on bool) (alexa.
 	}
 	g := findSpokenGroup(groups, name)
 	if g == nil {
+		a.logf(" Alexa: hittar ingen grupp som heter %q", name)
 		return alexa.GroupResult{}, alexa.ErrGroupNotFound
 	}
 	members, err := a.Plugs.members(ctx, *g)
@@ -73,13 +76,36 @@ func (a AlexaGroups) SetGroup(ctx context.Context, name string, on bool) (alexa.
 	}
 	res := alexa.GroupResult{Name: g.Name}
 	for _, r := range a.Plugs.Control.RunGroup(ctx, members, act, control.Origin{Source: control.SourceAlexa, GroupID: &g.ID}) {
-		if r.OK {
+		switch {
+		case r.OK:
 			res.OK++
-		} else {
-			res.Failed++
+			if r.Pending {
+				a.logf(" Alexa: %s %s – %s: skickat, väntar fortfarande på bekräftelse", g.Name, act, r.Name)
+			}
+		default:
+			res.Failed = append(res.Failed, r.Name)
+			a.logf(" Alexa: %s %s – %s (%s) svarade inte: %s", g.Name, act, r.Name, memberKind(r), r.Error)
 		}
 	}
 	return res, nil
+}
+
+func (a AlexaGroups) logf(format string, args ...any) {
+	if a.Log != nil {
+		a.Log.Printf(format, args...)
+	}
+}
+
+// memberKind names what a group member is, for the log.
+func memberKind(r control.Result) string {
+	switch {
+	case r.IR:
+		return "IR-apparat"
+	case r.Light:
+		return "lampa"
+	default:
+		return "uttag"
+	}
 }
 
 // findSpokenGroup returns the group whose Alexa name, or else name, is what Alexa heard.
@@ -101,8 +127,16 @@ func findSpokenGroup(groups []store.Group, heard string) *store.Group {
 	return nil
 }
 
-// spokenName normalises a group name for comparing with what Alexa heard.
+// spokenName normalises a group name for comparing with what Alexa heard: lower case,
+// without a leading "the", and only letters and digits, so "T.V.", "t. v." and "tv" match,
+// as do "living room" and "livingroom".
 func spokenName(s string) string {
 	s = strings.ToLower(strings.Join(strings.Fields(s), " "))
-	return strings.TrimPrefix(s, "the ")
+	s = strings.TrimPrefix(s, "the ")
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return -1
+	}, s)
 }

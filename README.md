@@ -275,7 +275,8 @@ collectionen exporteras – och stäng av *SSL certificate verification* (själv
 | GET    | `/groups/{gid}/timers`        | Gruppens väntande timers                              |
 | POST   | `/groups/{gid}/timers`        | `{"action":"off","in_minutes":120}`                   |
 
-`{gid}` är gruppens nummer eller namn. `icon` är fri text (högst 64 tecken): en emoji (`"🛋️"`) eller
+`{gid}` är gruppens nummer, namn eller `alexa_name`, utan hänsyn till stora/små bokstäver (`TV`, `tv` och
+`office` fungerar alla; ett exakt namn går först). `icon` är fri text (högst 64 tecken): en emoji (`"🛋️"`) eller
 namnet på en ikon i appens ikonbibliotek (t.ex. `"sofa"` i Lucide) – appen bestämmer hur den visas.
 `icon_color` är en hexfärg: `#rgb`, `#rrggbb` eller `#rrggbbaa` (sparas med små bokstäver).
 `alexa_name` är namnet Alexa känner igen gruppen på, på engelska (t.ex. `"office"` för Kontor) – se *Alexa*.
@@ -354,6 +355,11 @@ PATCH /api/v1/groups/TV
 läge (det skulle kosta Govee-anrop varje gång); `GET /groups/{gid}` gör det. Lamphändelser loggas inte i
 historiken (bara uttag).
 
+Govee-molnet tar ofta 6–8 s på sig att svara. Hinner det inte svara innan anropet måste svara (Alexa
+väntar bara ett par sekunder) körs kommandot klart i bakgrunden i stället för att avbrytas: lampan räknas
+som lyckad med `"pending": true`, och misslyckas det till slut står det i loggen (*"Lampan … Govee svarade
+till slut med fel"*).
+
 ## Alexa
 
 ### Det här kan du säga
@@ -379,11 +385,14 @@ dess namn. Så här ser det ut nu (`GET /api/v1/groups` visar aktuella namn):
 | Kök | kitchen |
 | Kontor | office |
 | Sovrum | bedroom |
+| TV | tv |
 | Utomhus | outside |
 | Vardagsrum | living room |
 
-Svarar inte alla uttag säger Alexa t.ex. "Turned Kontor on, but 1 of 2 plugs didn't answer". Hittar hon
-ingen grupp säger hon "I couldn't find a group called …", och säger du bara *"turn on"* frågar hon "Which group?".
+Svarar inte allt säger Alexa vad som inte svarade, t.ex. "Turned TV on, but TV Backlight 3 Lite didn't answer"
+(fler än tre: "… but 4 devices didn't answer"); loggen visar felet för varje enhet. Hittar hon ingen grupp
+säger hon "I couldn't find a group called …" och loggen visar vad hon hörde. Säger du bara *"turn on"*
+frågar hon "Which group?".
 
 Ny grupp: ge den ett engelskt `alexa_name` (`PATCH /groups/{gid}` `{"alexa_name":"garage"}`) – då fungerar
 *"turn on the garage"* direkt, utan ändring i Alexa-konsolen.
@@ -400,7 +409,7 @@ att tidsstämpeln är högst 150 s gammal och att skill-id:t stämmer med `ALEXA
 |---|---|
 | LaunchRequest | "Smart hub is ready. Ask me if your server is online, or to turn a group on or off." |
 | `GetServerStatusIntent` | "Your server is online" / "Your server is not responding" (pingar databasen) |
-| `TurnOnGroupIntent` / `TurnOffGroupIntent` | slår på/av gruppen i sloten `group` (uttag och IR-apparater): "Turned Kontor on" (loggas med källan `alexa`) |
+| `TurnOnGroupIntent` / `TurnOffGroupIntent` | slår på/av gruppen i sloten `group` (uttag, IR-apparater och lampor): "Turned Kontor on" (loggas med källan `alexa`) |
 | `AMAZON.HelpIntent` | kort hjälptext |
 | `AMAZON.StopIntent` / `AMAZON.CancelIntent` | "Goodbye", avslutar |
 | annan intent | "Sorry, I can't do that yet" |
@@ -414,7 +423,8 @@ Model*, sedan *Build Model*):
 - `TurnOnGroupIntent` och `TurnOffGroupIntent`, båda med en slot `group` av typen `AMAZON.SearchQuery`
   (fritext) och exempelfraser som "turn on {group}", "turn on the {group}" (respektive off).
   Alexa skickar det hon hörde, och API:t letar upp gruppen bland de grupper som finns just nu: först
-  på `alexa_name`, sedan på namnet, utan hänsyn till stora/små bokstäver och ett inledande "the".
+  på `alexa_name`, sedan på namnet, utan hänsyn till stora/små bokstäver, ett inledande "the", mellanslag
+  och punkter (Alexa skriver ofta "tv" som "t.v." eller "t. v.").
   Nya grupper behöver alltså inte läggas in i konsolen – ge dem bara ett engelskt `alexa_name`, eftersom
   Alexa (engelska) hör svenska namn dåligt. Saknas gruppen frågar skillen "Which group?".
 

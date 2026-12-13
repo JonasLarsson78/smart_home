@@ -172,8 +172,21 @@ func (s *Store) GetGroup(ctx context.Context, idOrName string) (Group, error) {
 	if err != nil {
 		return Group{}, err
 	}
+	// Id, then the exact name, then the name or Alexa name ignoring case – an exact match wins,
+	// so "TV" and a group whose Alexa name is "tv" can't be mixed up.
+	want := strings.TrimSpace(idOrName)
 	for _, g := range groups {
-		if strconv.Itoa(g.ID) == idOrName || g.Name == idOrName {
+		if strconv.Itoa(g.ID) == want || g.Name == want {
+			return g, nil
+		}
+	}
+	for _, g := range groups {
+		if strings.EqualFold(g.Name, want) {
+			return g, nil
+		}
+	}
+	for _, g := range groups {
+		if g.AlexaName != nil && strings.EqualFold(*g.AlexaName, want) {
 			return g, nil
 		}
 	}

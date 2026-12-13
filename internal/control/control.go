@@ -54,6 +54,10 @@ type LightClient interface {
 	State(ctx context.Context, sku, device string) (govee.State, error)
 }
 
+// lightTimeout is how long a light's command may take. The Govee cloud often takes 6–8 s to
+// answer, longer than e.g. Alexa can wait: the command then finishes in the background.
+const lightTimeout = 20 * time.Second
+
 // ErrNoLights is returned for lights when the Govee API key isn't configured.
 var ErrNoLights = errors.New("lampor kräver GOVEE_API_KEY")
 
@@ -188,6 +192,9 @@ type Result struct {
 	OK    bool     `json:"ok"`
 	On    *bool    `json:"on,omitempty"`
 	Error string   `json:"error,omitempty"`
+	// Pending is set for a light whose command was sent but not yet confirmed by the Govee
+	// cloud when the caller stopped waiting. It counts as OK; a late failure is logged.
+	Pending bool `json:"pending,omitempty"`
 	// OfflineSince is when a plug stopped answering, if that's why it failed.
 	OfflineSince *time.Time `json:"offline_since,omitempty"`
 }
@@ -248,11 +255,29 @@ func (c *Controller) RunGroup(ctx context.Context, members []Member, a plugs.Act
 				if on {
 					set.Brightness, set.Color, set.Kelvin = m.LightOn.Brightness, m.LightOn.Color, m.LightOn.Kelvin
 				}
-				if err := c.SetLight(ctx, m.LightSKU, m.LightDevice, set); err != nil {
-					results[i].Error = err.Error()
-					return
+				// The command isn't cancelled with ctx: Govee would often have switched the
+				// light anyway, and the caller would be told it failed.
+				done := make(chan error, 1)
+				go func() {
+					lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lightTimeout)
+					defer cancel()
+					done <- c.SetLight(lctx, m.LightSKU, m.LightDevice, set)
+				}()
+				select {
+				case err := <-done:
+					if err != nil {
+						results[i].Error = err.Error()
+						return
+					}
+					results[i].OK, results[i].On = true, &on
+				case <-ctx.Done():
+					results[i].OK, results[i].On, results[i].Pending = true, &on, true
+					go func() {
+						if err := <-done; err != nil && c.Log != nil {
+							c.Log.Printf(" Lampan %s: Govee svarade till slut med fel: %v", m.Name, err)
+						}
+					}()
 				}
-				results[i].OK, results[i].On = true, &on
 			}()
 			continue
 		}

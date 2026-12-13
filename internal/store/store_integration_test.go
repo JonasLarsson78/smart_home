@@ -203,6 +203,11 @@ func TestGroupsIntegration(t *testing.T) {
 		g.AlexaName == nil || *g.AlexaName != "office" {
 		t.Fatalf("GetGroup = %+v, %v", g, err)
 	}
+	for _, name := range []string{"kontor", "KONTOR", "office", "Office", " office "} { // any case, and the Alexa name
+		if g, err := s.GetGroup(ctx, name); err != nil || g.ID != id {
+			t.Errorf("GetGroup(%q) = %d, %v", name, g.ID, err)
+		}
+	}
 	newName := "Arbetsrum"
 	if err := s.UpdateGroup(ctx, id, store.GroupUpdate{Name: &newName, PlugIDs: []int{2, 3}}); err != nil {
 		t.Fatal(err)
