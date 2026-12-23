@@ -188,8 +188,15 @@ func main() {
 		}
 	}
 
+	if cfg.PrefixErr != nil {
+		fatal("%v", cfg.PrefixErr)
+	}
+	prefixes := cfg.APIPrefixes
+	if len(prefixes) == 0 {
+		prefixes = []string{server.Prefix, server.LegacyPrefix}
+	}
 	srv := server.New(":"+cfg.Port, logger, store.Tokens{Store: st}, plugsHandler, handlers.Auth{Store: st, Limiter: auth.NewLoginLimiter(10, 15*time.Minute)},
-		server.Options{CORSOrigins: cfg.CORSOrigins, Alexa: alexaHandler})
+		server.Options{CORSOrigins: cfg.CORSOrigins, Alexa: alexaHandler, Prefixes: prefixes})
 	if users, err := st.ListUsers(ctx); err == nil {
 		if len(users) == 0 {
 			logger.Printf(" Inga användare för frontend-appen än – skapa en med: npm run user -- create -email <e-post>")
@@ -220,7 +227,10 @@ func main() {
 		fatal("Kunde inte starta servern på port %s: %v", cfg.Port, err)
 	}
 	logger.Printf(" %s %s", color.Green(color.Bold("Go API startat på")),
-		color.Cyan(fmt.Sprintf("%s://localhost:%s%s", scheme, cfg.Port, server.Prefix)))
+		color.Cyan(fmt.Sprintf("%s://localhost:%s%s", scheme, cfg.Port, prefixes[0])))
+	if len(prefixes) > 1 {
+		logger.Printf(" Gamla adresser fungerar också (svarar med Deprecation: true): %s", strings.Join(prefixes[1:], ", "))
+	}
 
 	runner.Start(ctx)
 

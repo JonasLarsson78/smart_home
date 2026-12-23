@@ -41,6 +41,11 @@ type Config struct {
 
 	GoveeAPIKey string // GOVEE_API_KEY: enables lights from the Govee Home app
 
+	// APIPrefixes: API_PREFIX (the main one) and then API_OLD_PREFIXES, e.g. /api/home/v1 and
+	// /api/v1. Nil = the server's defaults. PrefixErr is set if one of them is invalid.
+	APIPrefixes []string
+	PrefixErr   error
+
 	AlexaSkillID    string // ALEXA_SKILL_ID: enables POST /alexa
 	AlexaSkipVerify bool   // ALEXA_SKIP_VERIFY: skip Amazon's signature check (local curl testing only)
 }
@@ -91,9 +96,54 @@ func Load() Config {
 		}
 	}
 	c.GoveeAPIKey = strings.TrimSpace(os.Getenv("GOVEE_API_KEY"))
+	c.APIPrefixes, c.PrefixErr = loadPrefixes()
 	c.AlexaSkillID = strings.TrimSpace(os.Getenv("ALEXA_SKILL_ID"))
 	c.AlexaSkipVerify, _ = strconv.ParseBool(os.Getenv("ALEXA_SKIP_VERIFY"))
 	return c
+}
+
+// Default API prefixes; server.Prefix and server.LegacyPrefix are the same.
+const (
+	defaultPrefix      = "/api/home/v1"
+	defaultOldPrefixes = "/api/v1"
+)
+
+// loadPrefixes reads API_PREFIX (default /api/home/v1) and API_OLD_PREFIXES, the old prefixes
+// that still work (default /api/v1; "" = none), comma separated.
+func loadPrefixes() ([]string, error) {
+	old, set := os.LookupEnv("API_OLD_PREFIXES")
+	if !set {
+		old = defaultOldPrefixes
+	}
+	raw := append([]string{getEnv("API_PREFIX", defaultPrefix)}, strings.Split(old, ",")...)
+	var out []string
+	seen := map[string]bool{}
+	for i, p := range raw {
+		p = strings.TrimRight(strings.TrimSpace(p), "/")
+		if p == "" && i > 0 {
+			continue
+		}
+		if !validPrefix(p) {
+			return nil, fmt.Errorf("API_PREFIX/API_OLD_PREFIXES: %q ska se ut som /api/home/v1", p)
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func validPrefix(p string) bool {
+	if len(p) < 2 || p[0] != '/' || strings.Contains(p, "//") {
+		return false
+	}
+	for _, r := range p {
+		if !(r == '/' || r == '-' || r == '_' || r == '.' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // loadSubnets parses LAN_SUBNET, e.g. "192.168.1.0/24" (several separated by commas).

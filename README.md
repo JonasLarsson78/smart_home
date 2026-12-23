@@ -37,7 +37,7 @@ make certs                     # självsignerat certifikat för localhost (en g�
 make apikey NAME=min-klient    # skapar nyckel – kopiera den, den visas bara en gång
 make up                        # bygger och startar på https://localhost:8081
 
-curl --cacert certs/cert.pem -H "Authorization: Bearer sk_..." https://localhost:8081/api/v1/hello
+curl --cacert certs/cert.pem -H "Authorization: Bearer sk_..." https://localhost:8081/api/home/v1/hello
 ```
 
 Efter kodändringar: `make up` (eller `docker compose up --build -d`). Stoppa: `make down`.
@@ -79,13 +79,13 @@ npm run user -- delete  -email du@example.com
 
 ```js
 // i frontend-appen
-const res = await fetch(`${API}/api/v1/auth/login`, {
+const res = await fetch(`${API}/api/home/v1/auth/login`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ email, password }),
 });
 const { token, user } = await res.json(); // spara token, t.ex. i localStorage
-await fetch(`${API}/api/v1/plugs`, { headers: { Authorization: `Bearer ${token}` } });
+await fetch(`${API}/api/home/v1/plugs`, { headers: { Authorization: `Bearer ${token}` } });
 ```
 
 Appens adresser måste stå i `CORS_ORIGINS` i `.env` (kommaseparerat), t.ex.
@@ -95,7 +95,7 @@ loggas med användaren (`client_id` = `u<id>`).
 
 **När appen ligger på Vercel** körs den i webbläsaren på din telefon/dator och anropar API:t direkt därifrån.
 API:t måste då nås med ett certifikat som webbläsaren litar på – det självsignerade fungerar inte – t.ex. via
-`https://engelskagangen.ddns.net/api/v1` via aaPanel. Se *Publikt via aaPanel (nginx)*.
+`https://engelskagangen.ddns.net/api/home/v1` via aaPanel. Se *Publikt via aaPanel (nginx)*.
 
 ## Uttag (Tuya)
 
@@ -141,8 +141,8 @@ oftast i någon minut, ibland upp till 10. API:t hanterar det så här:
   varannan minut tills uttaget är tillbaka.
 
 ```sh
-curl -k -H "Authorization: Bearer sk_..." https://localhost:8081/api/v1/plugs
-curl -k -H "Authorization: Bearer sk_..." -X POST https://localhost:8081/api/v1/plugs/1/toggle
+curl -k -H "Authorization: Bearer sk_..." https://localhost:8081/api/home/v1/plugs
+curl -k -H "Authorization: Bearer sk_..." -X POST https://localhost:8081/api/home/v1/plugs/1/toggle
 ```
 
 Så här ser det ut när uttag 2 är offline även i Tuya-appen och uttag 3 bara har slutat svara
@@ -176,7 +176,7 @@ värden läses från **Tuya-molnet** var `SENSOR_INTERVAL` (5m) – ett anrop f�
 i `sensor_readings`. Det kräver internet och att Tuya-projektet är aktivt.
 
 ```sh
-curl -k -H "Authorization: Bearer sk_..." https://localhost:8081/api/v1/sensors
+curl -k -H "Authorization: Bearer sk_..." https://localhost:8081/api/home/v1/sensors
 # [{"id":1,"name":"Vardagsrum - Termometer","online":true,"temperature_c":23.4,"humidity_pct":27,"battery":"high","time":"..."}]
 ```
 
@@ -213,11 +213,11 @@ docker stop mysql-test
 
 ## Routes
 
-Alla routes ligger under **`/api/v1`** – sökvägarna nedan är relativa till det, t.ex. `GET /api/v1/plugs`.
-Undantagen är `/healthz` och `POST /alexa`, som ligger direkt på roten (båda finns också under `/api/v1`, för reverse proxyn).
-Alla utom `/healthz`, `/api/v1/healthz`, `/alexa`, `/api/v1/alexa` och `/auth/login` kräver
+Alla routes ligger under **`/api/home/v1`** – sökvägarna nedan är relativa till det, t.ex. `GET /api/home/v1/plugs`.
+Undantagen är `/healthz` och `POST /alexa`, som ligger direkt på roten (båda finns också under `/api/home/v1`, för reverse proxyn).
+Alla utom `/healthz`, `/api/home/v1/healthz`, `/alexa`, `/api/home/v1/alexa` och `/auth/login` kräver
 `Authorization: Bearer <api-nyckel eller inloggningstoken>`.
-`{id}` är uttagets nummer eller namn. Gamla sökvägar utan `/api/v1` ger 404 med en hänvisning till den nya.
+`{id}` är uttagets nummer eller namn. Gamla sökvägar utan `/api/home/v1` ger 404 med en hänvisning till den nya.
 
 **Postman:** importera `postman/smart_home.postman_collection.json` (alla routes med exempel; under
 *Examples* finns svar för uttag som är offline – se *När ett uttag inte svarar*). Har du importerat den
@@ -227,7 +227,7 @@ collectionen exporteras – och stäng av *SSL certificate verification* (själv
 
 | Metod  | Path                          | Beskrivning                                           |
 |--------|-------------------------------|-------------------------------------------------------|
-| GET    | `/healthz`                    | Health check (öppen, även som `/api/v1/healthz`)      |
+| GET    | `/healthz`                    | Health check (öppen, även som `/api/home/v1/healthz`)      |
 | POST   | `/auth/login`                 | `{"email":"...","password":"..."}` → `{"token","expires_at","user"}` (ingen nyckel krävs) |
 | POST   | `/auth/logout`                | Loggar ut token i anropet                             |
 | GET    | `/auth/me`                    | Vem token tillhör (användare eller API-nyckel)        |
@@ -315,7 +315,7 @@ timers och Alexa. Exempel: Apple TV väcks med Menu (då startar allt via HDMI-C
 Power stänger av allt:
 
 ```json
-POST /api/v1/groups
+POST /api/home/v1/groups
 {"name": "TV", "alexa_name": "tv", "ir": [
   {"id": "TV Box", "on": ["menu"], "off": "none"},
   {"id": "TV",     "on": "none",   "off": ["power"]}
@@ -334,7 +334,7 @@ API-nyckel i appen: profilen (gubben) → kugghjulet → *Apply for API Key*; de
 var 10:e minut, eller direkt med `POST /lights/sync`, och syns i `GET /lights` med namnet från appen.
 
 ```json
-GET /api/v1/lights
+GET /api/home/v1/lights
 [{"id": 1, "name": "TV Backlight 3 Lite", "device": "1D:AB:...", "sku": "H6099",
   "online": true, "on": true, "brightness": 60, "color": null, "kelvin": 3700}]
 ```
@@ -348,7 +348,7 @@ Läget sparas i 10 s, eftersom Govee bara tillåter omkring 10 000 anrop per dyg
 inställning). Toggle släcker gruppen om något uttag eller någon lampa är tänd.
 
 ```json
-PATCH /api/v1/groups/TV
+PATCH /api/home/v1/groups/TV
 {"lights": [{"id": "TV Backlight 3 Lite", "brightness": 40, "kelvin": 2700}]}
 ```
 
@@ -380,7 +380,7 @@ Skillen heter **house panel** och förstår engelska. Börja med *"Alexa, ask ho
 
 För grupperna fungerar *turn on {grupp}*, *turn on the {grupp}*, *switch on {grupp}*, *switch {grupp} on*
 och *turn {grupp} on* (och samma sak med *off*). `{grupp}` är gruppens `alexa_name`, eller annars
-dess namn. Så här ser det ut nu (`GET /api/v1/groups` visar aktuella namn):
+dess namn. Så här ser det ut nu (`GET /api/home/v1/groups` visar aktuella namn):
 
 | Grupp | Säg |
 |---|---|
@@ -403,7 +403,7 @@ Ny grupp: ge den ett engelskt `alexa_name` (`PATCH /groups/{gid}` `{"alexa_name"
 
 ### Så fungerar det
 
-`POST /alexa` (och samma sak på `POST /api/v1/alexa`, för reverse proxyn) är endpointen för en egen
+`POST /alexa` (och samma sak på `POST /api/home/v1/alexa`, för reverse proxyn) är endpointen för en egen
 Alexa-skill (Custom model, "Provision your own"). Den kräver ingen API-nyckel – Alexa kan inte skicka en. I stället kontrolleras
 varje anrop enligt Amazons krav: certifikatadressen (`SignatureCertChainUrl`), certifikatkedjan
 (giltighet, SAN `echo-api.amazon.com`, betrodd rot), signaturen (`Signature-256`) mot den råa bodyn,
@@ -443,7 +443,7 @@ curl -k -X POST -H "Content-Type: application/json" \
 `examples/alexa-group-on.json` slår på gruppen `kontor` på samma sätt – byt namnet mot en av dina grupper.
 
 Alexa kräver HTTPS på port 443 med ett giltigt certifikat – se *Publikt via aaPanel (nginx)*. Endpoint i
-Alexa-konsolen: `https://engelskagangen.ddns.net/api/v1/alexa`, med *"My development endpoint has a
+Alexa-konsolen: `https://engelskagangen.ddns.net/api/home/v1/alexa`, med *"My development endpoint has a
 certificate from a trusted certificate authority"*.
 
 ## Konfiguration
@@ -465,24 +465,39 @@ certificate from a trusted certificate authority"*.
 | `SENSOR_RETENTION_DAYS` | `365`      | hur länge sensorvärden sparas                 |
 | `CORS_ORIGINS`  | –                  | frontend-appens adresser, t.ex. `http://localhost:5173,https://min-app.vercel.app` |
 | `GOVEE_API_KEY` | –                  | aktiverar lampor från Govee Home-appen          |
+| `API_PREFIX`    | `/api/home/v1`     | där API:ts routes ligger                       |
+| `API_OLD_PREFIXES` | `/api/v1`       | gamla prefix som fortfarande fungerar, kommaseparerat (`""` = inga) |
 | `ALEXA_SKILL_ID` | –                 | aktiverar `POST /alexa` för Alexa-skillen        |
 | `ALEXA_SKIP_VERIFY` | `false`        | hoppar över Amazons signaturkontroll – **bara** för lokal test med curl |
 
 `.env` läses automatiskt (både lokalt och av docker compose). Den checkas inte in.
+
+## Adresser och flera API:er
+
+Alla routes ligger under `/api/home/v1` (`API_PREFIX`). `home` är det här API:ts namn, så fler
+API:er på samma adress får egna prefix, t.ex. `/api/media/v1`. Nginx skickar varje prefix till sitt
+eget program, och varje API har sin egen version (`v1`, `v2` ...).
+
+Det gamla `/api/v1` fungerar fortfarande (`API_OLD_PREFIXES`) och svarar med `Deprecation: true`. Byt
+till `/api/home/v1` i frontenden och i Alexa-konsolen (*Endpoint*:
+`https://engelskagangen.ddns.net/api/home/v1/alexa`), och stäng sedan av det gamla med
+`API_OLD_PREFIXES=` i `.env`.
+
+Nginx-regeln för `/api/home/` läggs till med `sudo sh ~/setup-go-api-home.sh`.
 
 ## HTTPS i produktion
 
 ### Publikt via aaPanel (nginx)
 
 aaPanels nginx tar emot port 443 och har Let's Encrypt-certifikatet. `https://engelskagangen.ddns.net/`
-går till dev-sidan som vanligt, och allt under `/api/v1` skickas vidare till containern på port 8081 –
-även Alexa (`/api/v1/alexa`). I aaPanel, *Website* → sajten:
+går till dev-sidan som vanligt, och allt under `/api/home/v1` skickas vidare till containern på port 8081 –
+även Alexa (`/api/home/v1/alexa`). I aaPanel, *Website* → sajten:
 
 1. **SSL** → *Let's Encrypt* → bocka i domänen → *Apply* (port 80 i routern måste gå till servern),
    slå sedan på *Force HTTPS*.
 2. **Reverse proxy** → *Add reverse proxy*:
    - *Proxy name*: `go_api`
-   - *Proxy directory*: `/api/v1`
+   - *Proxy directory*: `/api/home/v1`
    - *Target URL*: `https://127.0.0.1:8081`
    - *Sent domain*: `$host`
    - Spara. Den längre sökvägen vinner över den befintliga `/api`-regeln (Node-API:t på 9090), som
@@ -493,11 +508,11 @@ certifikat, och trafiken stannar på datorn.
 
 API:t litar på `X-Real-IP` bara när anropet kommer från samma dator eller Dockers nät (127.0.0.0/8,
 ::1, 172.16.0.0/12), så inloggningsspärren och loggen ser klientens riktiga adress och ingen utifrån
-kan fejka den. Testa utifrån: `curl https://engelskagangen.ddns.net/api/v1/hello` ger 401 (nyckel
-saknas) och `curl -X POST https://engelskagangen.ddns.net/api/v1/alexa` ger 400 (signatur saknas).
+kan fejka den. Testa utifrån: `curl https://engelskagangen.ddns.net/api/home/v1/hello` ger 401 (nyckel
+saknas) och `curl -X POST https://engelskagangen.ddns.net/api/home/v1/alexa` ger 400 (signatur saknas).
 502 = containern kör inte på 8081.
 
-Frontenden kan då använda `https://engelskagangen.ddns.net/api/v1` med ett riktigt certifikat, och
+Frontenden kan då använda `https://engelskagangen.ddns.net/api/home/v1` med ett riktigt certifikat, och
 portforwardingen av 8081 i routern behövs inte längre.
 
 ### Eget certifikat

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "2e0831a0-4fa7-43d1-adf4-3b1ce92dc48a",
     "name": "Smart Home API",
-    "description": "Alla routes i Go-API:t (Tuya-uttag, grupper, scheman, timers och sensorer).\n\n**Kom igång**\n1. Antingen: sätt `email` och `password` och kör **Inloggning → Logga in** – token sparas då automatiskt i `apiKey`. Eller: sätt `apiKey` till en API-nyckel (`sk_...`). Lägg hemliga värden som *Current value*, så följer de inte med vid export/delning.\n2. `baseUrl` är `https://localhost:8081/api/v1` – byt `localhost` mot serverns IP om du anropar från en annan dator.\n3. Certifikatet är självsignerat: stäng av *Settings → General → SSL certificate verification* i Postman, eller lägg till `certs/cert.pem` under *Settings → Certificates → CA certificates*.\n\n`{{plugId}}`, `{{groupId}}` och `{{sensorId}}` kan vara nummer eller namn (namn med mellanslag måste URL-kodas, t.ex. `Hall%20-%20Taklampa`).",
+    "description": "Alla routes i Go-API:t (Tuya-uttag, grupper, scheman, timers och sensorer).\n\n**Kom igång**\n1. Antingen: sätt `email` och `password` och kör **Inloggning → Logga in** – token sparas då automatiskt i `apiKey`. Eller: sätt `apiKey` till en API-nyckel (`sk_...`). Lägg hemliga värden som *Current value*, så följer de inte med vid export/delning.\n2. `baseUrl` är `https://localhost:8081/api/home/v1` – byt `localhost` mot serverns IP om du anropar från en annan dator.\n3. Certifikatet är självsignerat: stäng av *Settings → General → SSL certificate verification* i Postman, eller lägg till `certs/cert.pem` under *Settings → Certificates → CA certificates*.\n\n`{{plugId}}`, `{{groupId}}` och `{{sensorId}}` kan vara nummer eller namn (namn med mellanslag måste URL-kodas, t.ex. `Hall%20-%20Taklampa`).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -19,11 +19,11 @@
     {
       "key": "host",
       "value": "https://localhost:8081",
-      "description": "Serverns adress (utan /api/v1)"
+      "description": "Serverns adress (utan /api/home/v1)"
     },
     {
       "key": "baseUrl",
-      "value": "{{host}}/api/v1",
+      "value": "{{host}}/api/home/v1",
       "description": "Bas för alla API-routes"
     },
     {
@@ -188,7 +188,7 @@
                 "healthz"
               ]
             },
-            "description": "Öppen, kräver ingen nyckel och ligger utanför /api/v1.",
+            "description": "Öppen, kräver ingen nyckel och ligger utanför /api/home/v1.",
             "auth": {
               "type": "noauth"
             }
