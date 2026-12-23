@@ -12,8 +12,8 @@ func TestLoadPrefixes(t *testing.T) {
 		oldSet      bool
 		want        string // joined with " ", or "error"
 	}{
-		{"", "", false, "/api/home/v1 /api/v1"},
-		{"/api/hem/v1/", "", false, "/api/hem/v1 /api/v1"},
+		{"", "", false, "/api/home/v1"},
+		{"/api/hem/v1/", "", false, "/api/hem/v1"},
 		{"", "", true, "/api/home/v1"},
 		{"", " /api/v1 , /old ", true, "/api/home/v1 /api/v1 /old"},
 		{"/api/home/v1", "/api/home/v1", true, "/api/home/v1"},

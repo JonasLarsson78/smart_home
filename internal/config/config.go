@@ -105,11 +105,11 @@ func Load() Config {
 // Default API prefixes; server.Prefix and server.LegacyPrefix are the same.
 const (
 	defaultPrefix      = "/api/home/v1"
-	defaultOldPrefixes = "/api/v1"
+	defaultOldPrefixes = "" // /api/v1 was turned off once the frontend and Alexa had moved
 )
 
 // loadPrefixes reads API_PREFIX (default /api/home/v1) and API_OLD_PREFIXES, the old prefixes
-// that still work (default /api/v1; "" = none), comma separated.
+// that still work (default none; e.g. /api/v1), comma separated.
 func loadPrefixes() ([]string, error) {
 	old, set := os.LookupEnv("API_OLD_PREFIXES")
 	if !set {

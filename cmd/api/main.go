@@ -193,7 +193,7 @@ func main() {
 	}
 	prefixes := cfg.APIPrefixes
 	if len(prefixes) == 0 {
-		prefixes = []string{server.Prefix, server.LegacyPrefix}
+		prefixes = []string{server.Prefix}
 	}
 	srv := server.New(":"+cfg.Port, logger, store.Tokens{Store: st}, plugsHandler, handlers.Auth{Store: st, Limiter: auth.NewLoginLimiter(10, 15*time.Minute)},
 		server.Options{CORSOrigins: cfg.CORSOrigins, Alexa: alexaHandler, Prefixes: prefixes})

@@ -19,7 +19,7 @@ func (noKeys) LookupByHash(context.Context, string) (auth.Client, bool) {
 }
 
 func TestRoutesUnderPrefix(t *testing.T) {
-	h := Routes(noKeys{}, handlers.Plugs{}, handlers.Auth{}, nil)
+	h := Routes(noKeys{}, handlers.Plugs{}, handlers.Auth{}, nil, Prefix, LegacyPrefix)
 	call := func(path string, key bool) (int, string) {
 		req := httptest.NewRequest("GET", path, nil)
 		if key {
@@ -61,7 +61,12 @@ func TestPrefixes(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec
 	}
-	h := Routes(noKeys{}, handlers.Plugs{}, handlers.Auth{}, nil)
+	// By default only the main prefix is served.
+	if rec := get(Routes(noKeys{}, handlers.Plugs{}, handlers.Auth{}, nil), "/api/v1/hello"); rec.Code != 404 ||
+		!strings.Contains(rec.Body.String(), "t.ex. /api/home/v1/hello") {
+		t.Fatalf("/api/v1 by default: %d %s", rec.Code, rec.Body.String())
+	}
+	h := Routes(noKeys{}, handlers.Plugs{}, handlers.Auth{}, nil, Prefix, LegacyPrefix)
 	if rec := get(h, "/api/home/v1/hello?name=A"); rec.Code != 200 || rec.Header().Get("Deprecation") != "" {
 		t.Fatalf("main prefix: %d, Deprecation %q", rec.Code, rec.Header().Get("Deprecation"))
 	}
@@ -94,10 +99,10 @@ func TestAlexaRoute(t *testing.T) {
 		return rec.Code
 	}
 	for _, path := range []string{"/alexa", Prefix + "/alexa", LegacyPrefix + "/alexa"} {
-		if code := post(Routes(noAuthKeys{}, handlers.Plugs{}, handlers.Auth{}, alexa), path); code != 299 {
+		if code := post(Routes(noAuthKeys{}, handlers.Plugs{}, handlers.Auth{}, alexa, Prefix, LegacyPrefix), path); code != 299 {
 			t.Fatalf("POST %s without API key: %d, want the Alexa handler", path, code)
 		}
-		if code := post(Routes(noAuthKeys{}, handlers.Plugs{}, handlers.Auth{}, nil), path); code != http.StatusNotFound && code != http.StatusUnauthorized {
+		if code := post(Routes(noAuthKeys{}, handlers.Plugs{}, handlers.Auth{}, nil, Prefix, LegacyPrefix), path); code != http.StatusNotFound && code != http.StatusUnauthorized {
 			t.Fatalf("POST %s when Alexa is off: %d, want 404/401", path, code)
 		}
 	}

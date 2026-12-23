@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/jonas/go_api/internal/auth"
@@ -17,8 +18,8 @@ import (
 // can send each one to its own program.
 const Prefix = "/api/home/v1"
 
-// LegacyPrefix is the old prefix. It is still served next to Prefix, so the frontend and the
-// Alexa skill keep working until they have moved; its answers carry "Deprecation: true".
+// LegacyPrefix is the old prefix. It is no longer served by default; API_OLD_PREFIXES=/api/v1
+// turns it back on (answers then carry "Deprecation: true").
 const LegacyPrefix = "/api/v1"
 
 // Options are the parts of the server that aren't routes.
@@ -26,7 +27,7 @@ type Options struct {
 	CORSOrigins []string     // frontend addresses allowed to call the API from a browser
 	Alexa       http.Handler // POST /alexa; nil = not served
 	// Prefixes the API is served under: the first is the main one, the rest are old ones
-	// that still work. nil = Prefix and LegacyPrefix.
+	// that still work. nil = only Prefix.
 	Prefixes []string
 	// Reverse proxies whose X-Real-IP / X-Forwarded-For is trusted; nil = DefaultTrustedProxies.
 	TrustedProxies []netip.Prefix
@@ -51,13 +52,13 @@ func New(addr string, logger *log.Logger, keys auth.KeyStore, p handlers.Plugs, 
 }
 
 // Routes registers every route under each prefix (the first is the main one; none given =
-// Prefix and LegacyPrefix). All API routes require "Authorization: Bearer <api key or login
+// Prefix). All API routes require "Authorization: Bearer <api key or login
 // token>", except /healthz and <prefix>/healthz (for Docker/monitoring), POST
 // <prefix>/auth/login and POST /alexa or <prefix>/alexa (verified by Amazon's request
 // signature instead, since Alexa can't send an API key).
 func Routes(keys auth.KeyStore, p handlers.Plugs, a handlers.Auth, alexa http.Handler, prefixes ...string) http.Handler {
 	if len(prefixes) == 0 {
-		prefixes = []string{Prefix, LegacyPrefix}
+		prefixes = []string{Prefix}
 	}
 	api := apiRoutes(keys, p, a, alexa)
 	mux := http.NewServeMux()
@@ -74,7 +75,11 @@ func Routes(keys auth.KeyStore, p handlers.Plugs, a handlers.Auth, alexa http.Ha
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// Outside every prefix: point to the main one (e.g. an old path from before /api).
-		writeNotFound(w, "finns inte – alla routes ligger under "+prefixes[0]+", t.ex. "+prefixes[0]+r.URL.Path)
+		path := r.URL.Path
+		if rest, ok := strings.CutPrefix(path, LegacyPrefix); ok && (rest == "" || rest[0] == '/') {
+			path = rest // /api/v1/plugs → /api/home/v1/plugs
+		}
+		writeNotFound(w, "finns inte – alla routes ligger under "+prefixes[0]+", t.ex. "+prefixes[0]+path)
 	})
 	return mux
 }

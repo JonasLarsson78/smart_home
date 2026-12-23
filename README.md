@@ -466,7 +466,7 @@ certificate from a trusted certificate authority"*.
 | `CORS_ORIGINS`  | –                  | frontend-appens adresser, t.ex. `http://localhost:5173,https://min-app.vercel.app` |
 | `GOVEE_API_KEY` | –                  | aktiverar lampor från Govee Home-appen          |
 | `API_PREFIX`    | `/api/home/v1`     | där API:ts routes ligger                       |
-| `API_OLD_PREFIXES` | `/api/v1`       | gamla prefix som fortfarande fungerar, kommaseparerat (`""` = inga) |
+| `API_OLD_PREFIXES` | –               | gamla prefix som fortfarande ska fungera, kommaseparerat (t.ex. `/api/v1`) |
 | `ALEXA_SKILL_ID` | –                 | aktiverar `POST /alexa` för Alexa-skillen        |
 | `ALEXA_SKIP_VERIFY` | `false`        | hoppar över Amazons signaturkontroll – **bara** för lokal test med curl |
 
@@ -478,10 +478,8 @@ Alla routes ligger under `/api/home/v1` (`API_PREFIX`). `home` är det här API:
 API:er på samma adress får egna prefix, t.ex. `/api/media/v1`. Nginx skickar varje prefix till sitt
 eget program, och varje API har sin egen version (`v1`, `v2` ...).
 
-Det gamla `/api/v1` fungerar fortfarande (`API_OLD_PREFIXES`) och svarar med `Deprecation: true`. Byt
-till `/api/home/v1` i frontenden och i Alexa-konsolen (*Endpoint*:
-`https://engelskagangen.ddns.net/api/home/v1/alexa`), och stäng sedan av det gamla med
-`API_OLD_PREFIXES=` i `.env`.
+Det gamla `/api/v1` är avstängt. Behövs det tillfälligt igen: `API_OLD_PREFIXES=/api/v1` i `.env`
+(svaren får då `Deprecation: true`).
 
 Nginx-regeln för `/api/home/` läggs till med `sudo sh ~/setup-go-api-home.sh`.
 
